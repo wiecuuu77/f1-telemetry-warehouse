@@ -1,0 +1,157 @@
+import os
+from datetime import datetime
+import mysql.connector
+import pandas as pd
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def get_db_connection():
+    """Tworzy połączenie z bazą danych MySQL na podstawie pliku .env."""
+    return mysql.connector.connect(
+        host=os.getenv("MYSQL_HOST", "127.0.0.1"),
+        port=int(os.getenv("MYSQL_PORT", 3307)),
+        user=os.getenv("MYSQL_USER", "f1_user"),
+        password=os.getenv("MYSQL_PASSWORD", "f1_password_here"),
+        database=os.getenv("MYSQL_DATABASE", "f1_warehouse"),
+        use_pure=True,
+    )
+
+
+def clean_val(val):
+    """Zamienia wartości NaN/NaT z pandas na czysty Pythonowy None dla MySQL."""
+    return None if pd.isna(val) else val
+
+
+def load_warehouse_data(transformed_data: dict):
+    """Ładuje wymiary oraz tabelę faktów do MySQL z użyciem idempotentnego UPSERT."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    race = transformed_data["race"]
+    race_id = race["race_id"]
+
+    # 1. Start logu w etl_runs
+    cursor.execute(
+        "INSERT INTO etl_runs (race_id, started_at, status) VALUES (%s, %s, 'RUNNING')",
+        (race_id, datetime.now()),
+    )
+    run_id = cursor.lastrowid
+    conn.commit()
+
+    try:
+        # 2. Ładowanie dim_races
+        cursor.execute(
+            """
+            INSERT INTO dim_races (race_id, season, round_number, grand_prix_name, circuit_name, race_date)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                grand_prix_name = VALUES(grand_prix_name),
+                circuit_name = VALUES(circuit_name),
+                race_date = VALUES(race_date)
+            """,
+            (
+                race["race_id"],
+                race["season"],
+                race["round_number"],
+                race["grand_prix_name"],
+                race["circuit_name"],
+                race["race_date"],
+            ),
+        )
+
+        # 3. Ładowanie dim_drivers
+        for _, row in transformed_data["drivers"].iterrows():
+            cursor.execute(
+                """
+                INSERT INTO dim_drivers (driver_code, full_name, team_name)
+                VALUES (%s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    full_name = VALUES(full_name),
+                    team_name = VALUES(team_name)
+                """,
+                (row["driver_code"], row["full_name"], row["team_name"]),
+            )
+
+        # 4. Ładowanie dim_compounds i pobranie mapy nazwa -> compound_id
+        for compound in transformed_data["compounds"]:
+            cursor.execute(
+                "INSERT IGNORE INTO dim_compounds (compound_name) VALUES (%s)",
+                (compound,),
+            )
+
+        cursor.execute("SELECT compound_name, compound_id FROM dim_compounds")
+        compound_map = dict(cursor.fetchall())
+
+        # 5. Ładowanie fact_laps (UPSERT)
+        laps_df = transformed_data["laps"]
+        insert_lap_sql = """
+            INSERT INTO fact_laps (
+                race_id, driver_code, compound_id, lap_number, stint_number,
+                tyre_life, lap_time_ms, sector1_ms, sector2_ms, sector3_ms,
+                speed_trap_kmh, track_status, is_valid_pace_lap
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                compound_id = VALUES(compound_id),
+                stint_number = VALUES(stint_number),
+                tyre_life = VALUES(tyre_life),
+                lap_time_ms = VALUES(lap_time_ms),
+                sector1_ms = VALUES(sector1_ms),
+                sector2_ms = VALUES(sector2_ms),
+                sector3_ms = VALUES(sector3_ms),
+                speed_trap_kmh = VALUES(speed_trap_kmh),
+                track_status = VALUES(track_status),
+                is_valid_pace_lap = VALUES(is_valid_pace_lap)
+        """
+
+        records = []
+        for _, row in laps_df.iterrows():
+            c_name = clean_val(row["compound_name"])
+            compound_id = compound_map.get(c_name) if c_name else None
+
+            records.append(
+                (
+                    int(row["race_id"]),
+                    str(row["driver_code"]),
+                    compound_id,
+                    int(row["lap_number"]),
+                    int(row["stint_number"]) if pd.notna(row["stint_number"]) else None,
+                    int(row["tyre_life"]) if pd.notna(row["tyre_life"]) else None,
+                    int(row["lap_time_ms"]) if pd.notna(row["lap_time_ms"]) else None,
+                    int(row["sector1_ms"]) if pd.notna(row["sector1_ms"]) else None,
+                    int(row["sector2_ms"]) if pd.notna(row["sector2_ms"]) else None,
+                    int(row["sector3_ms"]) if pd.notna(row["sector3_ms"]) else None,
+                    float(row["speed_trap_kmh"])
+                    if pd.notna(row["speed_trap_kmh"])
+                    else None,
+                    clean_val(row["track_status"]),
+                    bool(row["is_valid_pace_lap"]),
+                )
+            )
+
+        cursor.executemany(insert_lap_sql, records)
+
+        # 6. Aktualizacja logu na SUCCESS
+        cursor.execute(
+            """
+            UPDATE etl_runs
+            SET finished_at = %s, rows_loaded = %s, status = 'SUCCESS'
+            WHERE run_id = %s
+            """,
+            (datetime.now(), len(records), run_id),
+        )
+        conn.commit()
+        print(f"[LOAD] Pomyślnie załadowano {len(records)} okrążeń do hurtowni MySQL!")
+
+    except Exception as e:
+        conn.rollback()
+        cursor.execute(
+            "UPDATE etl_runs SET finished_at = %s, status = 'FAILED' WHERE run_id = %s",
+            (datetime.now(), run_id),
+        )
+        conn.commit()
+        raise e
+    finally:
+        cursor.close()
+        conn.close()
