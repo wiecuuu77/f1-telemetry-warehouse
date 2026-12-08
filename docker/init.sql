@@ -1,7 +1,7 @@
 CREATE DATABASE IF NOT EXISTS f1_warehouse;
 USE f1_warehouse;
 
--- 1. Wymiar wyścigów
+
 CREATE TABLE IF NOT EXISTS dim_races (
     race_id INT PRIMARY KEY,
     season INT NOT NULL,
@@ -11,20 +11,20 @@ CREATE TABLE IF NOT EXISTS dim_races (
     race_date DATE NOT NULL
 );
 
--- 2. Wymiar kierowców
+
 CREATE TABLE IF NOT EXISTS dim_drivers (
     driver_code VARCHAR(3) PRIMARY KEY,
     full_name VARCHAR(100) NOT NULL,
     team_name VARCHAR(100) NOT NULL
 );
 
--- 3. Wymiar mieszanek opon
+
 CREATE TABLE IF NOT EXISTS dim_compounds (
     compound_id INT AUTO_INCREMENT PRIMARY KEY,
     compound_name VARCHAR(20) NOT NULL UNIQUE
 );
 
--- 4. Tabela faktów (okrążenia)
+
 CREATE TABLE IF NOT EXISTS fact_laps (
     lap_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     race_id INT NOT NULL,
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS fact_laps (
     UNIQUE KEY uq_race_driver_lap (race_id, driver_code, lap_number)
 );
 
--- 5. Tabela logująca uruchomienia ETL
+
 CREATE TABLE IF NOT EXISTS etl_runs (
     run_id INT AUTO_INCREMENT PRIMARY KEY,
     race_id INT NOT NULL,
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS etl_runs (
     status ENUM('RUNNING', 'SUCCESS', 'FAILED') NOT NULL
 );
 
--- 6. Gotowy widok analityczny (średnie tempo wyścigowe na czystych okrążeniach)
+
 CREATE OR REPLACE VIEW v_driver_race_pace AS
 SELECT 
     r.season,
