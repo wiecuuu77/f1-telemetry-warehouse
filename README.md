@@ -4,80 +4,84 @@
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
 ![MySQL 8.0](https://img.shields.io/badge/MySQL-8.0-blue)
 
-Hurtownia danych o strategii wyścigowej Formuły 1. Potok ETL w Pythonie pobiera dane każdego okrążenia z biblioteki [FastF1](https://github.com/theOehrly/Fast-F1), czyści je i ładuje do modelu gwiazdy w MySQL (Docker). Na hurtowni działa warstwa analityczna w SQL, która odpowiada na pytania o strategię: jak szybko zużywają się opony, kto najlepiej o nie dba, czy opłaca się undercut i jak zmieniała się strata do zwycięzcy.
+🇵🇱 [Wersja polska](README.pl.md)
 
-**Sezon 2024 w liczbach:** 24 wyścigi · 26 604 okrążenia · 22 739 czystych okrążeń tempa · 784 pit stopy · 1 026 przeanalizowanych stintów · 115 pojedynków undercut.
+A data warehouse for Formula 1 race strategy. A Python ETL pipeline pulls lap-by-lap data from the [FastF1](https://github.com/theOehrly/Fast-F1) library, cleans it and loads it into a star schema in MySQL (Docker). An SQL analytics layer on top answers strategy questions: how fast tyres degrade, which team manages them best, whether the undercut pays off, and how the gap to the winner evolved during a race.
 
-![Imola 2024: strata do zwycięzcy okrążenie po okrążeniu](docs/images/gap_to_winner_imola.png)
+**The 2024 season in numbers:** 24 races · 26,604 laps · 22,739 clean pace laps · 784 pit stops · 1,026 analysed stints · 115 undercut duels.
 
----
+![Imola 2024: gap to the winner lap by lap](docs/images/gap_to_winner_imola.png)
 
-## Spis treści
-
-- [Najważniejsze wyniki](#najważniejsze-wyniki)
-- [Architektura](#architektura)
-- [Model danych](#model-danych)
-- [Uruchomienie](#uruchomienie)
-- [Warstwa analityczna](#warstwa-analityczna)
-- [Decyzje projektowe i jakość danych](#decyzje-projektowe-i-jakość-danych)
-- [Testy i CI](#testy-i-ci)
-- [Struktura projektu](#struktura-projektu)
-- [Ograniczenia](#ograniczenia)
-- [Co dalej](#co-dalej)
+> Chart titles and labels are in Polish; each one is described in English below.
 
 ---
 
-## Najważniejsze wyniki
+## Contents
 
-| Pytanie | Odpowiedź (sezon 2024) |
+- [Key results](#key-results)
+- [Architecture](#architecture)
+- [Data model](#data-model)
+- [Getting started](#getting-started)
+- [Analytics layer](#analytics-layer)
+- [Design decisions and data quality](#design-decisions-and-data-quality)
+- [Tests and CI](#tests-and-ci)
+- [Project structure](#project-structure)
+- [Limitations](#limitations)
+- [What's next](#whats-next)
+
+---
+
+## Key results
+
+| Question | Answer (2024 season) |
 |---|---|
-| Gdzie opony zużywały się najszybciej? | Las Vegas (113 ms na okrążenie opony) i Chiny (96), mieszanka pośrednia |
-| Kto najlepiej dbał o opony? | Ferrari: −11,7 ms/okrążenie względem stawki. Najsłabiej Alpine: +8,0 |
-| Czy undercut działa? | W 43% pojedynków przy zielonej fladze, średnio +2,6 s dla atakującego |
-| Jak wyrównany był sezon? | 7 różnych zwycięzców, połowa wyścigów rozstrzygnięta przewagą poniżej 7 s |
+| Where did tyres degrade fastest? | Las Vegas (113 ms per lap of tyre age) and China (96), medium compound |
+| Which team was kindest to its tyres? | Ferrari: −11.7 ms/lap relative to the field. Weakest: Alpine, +8.0 |
+| Does the undercut work? | In 43% of green-flag duels, gaining the attacker 2.6 s on average |
+| How close was the season? | 7 different winners; half of the races were won by less than 7 s |
 
-Wyniki zgadzają się z rzeczywistymi, np. Verstappen wygrał w Bahrajnie przewagą 22,457 s, a na Imoli 0,725 s.
+The results match reality, e.g. Verstappen won Bahrain by 22.457 s and Imola by 0.725 s.
 
 <table>
   <tr>
-    <td><img src="docs/images/degradation_by_track.png" alt="Degradacja mieszanki MEDIUM według toru"></td>
-    <td><img src="docs/images/tyre_management_by_team.png" alt="Zarządzanie oponami według zespołu"></td>
+    <td><img src="docs/images/degradation_by_track.png" alt="Medium-compound tyre degradation by track"><br><sub>Medium-compound degradation by track</sub></td>
+    <td><img src="docs/images/tyre_management_by_team.png" alt="Tyre management by team"><br><sub>Tyre management by team (blue = slower wear than the field)</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/undercut_success_by_team.png" alt="Skuteczność undercutu według zespołu"></td>
-    <td><img src="docs/images/winning_margins.png" alt="Przewaga zwycięzcy w każdym wyścigu"></td>
+    <td><img src="docs/images/undercut_success_by_team.png" alt="Undercut success rate by team"><br><sub>Undercut success rate by team (labels: successful / attempts)</sub></td>
+    <td><img src="docs/images/winning_margins.png" alt="Winning margin in every race"><br><sub>Winning margin over P2 in every race</sub></td>
   </tr>
 </table>
 
-Wszystkie wykresy z opisami: [`notebooks/season_2024_analysis.ipynb`](notebooks/season_2024_analysis.ipynb).
+All charts with commentary: [`notebooks/season_2024_analysis.ipynb`](notebooks/season_2024_analysis.ipynb).
 
 ---
 
-## Architektura
+## Architecture
 
 ```mermaid
 flowchart LR
-    API["FastF1 API<br/>dane okrążeń,<br/>komunikaty Race Control"] --> E["extract.py<br/>pobranie sesji + cache"]
-    E --> T["transform.py<br/>czyszczenie, ms, flagi"]
-    T --> L["load.py<br/>UPSERT + log etl_runs"]
-    L --> DB[("MySQL 8.0<br/>model gwiazdy")]
-    DB --> V["sql/views.sql<br/>widoki analityczne"]
-    V --> Q["query.py<br/>zapytania sql/analysis"]
-    V --> N["notebook<br/>wykresy"]
-    CLI["main.py<br/>--year, --round N lub all"] -.-> E
+    API["FastF1 API<br/>lap data,<br/>Race Control messages"] --> E["extract.py<br/>load session + cache"]
+    E --> T["transform.py<br/>cleaning, ms, flags"]
+    T --> L["load.py<br/>UPSERT + etl_runs log"]
+    L --> DB[("MySQL 8.0<br/>star schema")]
+    DB --> V["sql/views.sql<br/>analytics views"]
+    V --> Q["query.py<br/>sql/analysis queries"]
+    V --> N["notebook<br/>charts"]
+    CLI["main.py<br/>--year, --round N or all"] -.-> E
 ```
 
-| Warstwa | Technologia | Rola |
+| Layer | Technology | Role |
 |---|---|---|
-| Źródło | FastF1 3.10 | Czasy okrążeń i sektorów, opony, pozycje, pit stopy, track limits |
-| ETL | Python 3.12, pandas | Ekstrakcja z cache, czyszczenie, idempotentne ładowanie |
-| Hurtownia | MySQL 8.0 w Dockerze | Model gwiazdy, widoki analityczne, log uruchomień |
-| Analiza | SQL (CTE, funkcje okna), Jupyter, matplotlib | Degradacja, undercut, straty czasowe, wykresy |
-| Jakość | pytest, ruff, GitHub Actions | 33 testy bez sieci i bazy, linter, CI na każdym PR |
+| Source | FastF1 3.10 | Lap and sector times, tyres, positions, pit stops, track limits |
+| ETL | Python 3.12, pandas | Cached extraction, cleaning, idempotent loading |
+| Warehouse | MySQL 8.0 in Docker | Star schema, analytics views, run log |
+| Analytics | SQL (CTEs, window functions), Jupyter, matplotlib | Degradation, undercuts, time gaps, charts |
+| Quality | pytest, ruff, GitHub Actions | 33 tests with no network or database, linter, CI on every PR |
 
 ---
 
-## Model danych
+## Data model
 
 ```mermaid
 erDiagram
@@ -130,37 +134,37 @@ erDiagram
     }
 ```
 
-- **Ziarno tabeli faktów:** jedno okrążenie jednego kierowcy w jednym wyścigu, unikalne po `(race_id, driver_code, lap_number)`.
-- **`race_id` = rok × 100 + runda**, np. `202401`, czyli czytelny klucz naturalny.
-- Pełny schemat: [`docker/init.sql`](docker/init.sql). Widoki: [`sql/views.sql`](sql/views.sql).
+- **Fact table grain:** one lap by one driver in one race, unique on `(race_id, driver_code, lap_number)`.
+- **`race_id` = year × 100 + round**, e.g. `202401`, a readable natural key.
+- Full schema: [`docker/init.sql`](docker/init.sql). Views: [`sql/views.sql`](sql/views.sql).
 
 ---
 
-## Uruchomienie
+## Getting started
 
-Wymagania: Docker, Python 3.12.
+Requirements: Docker, Python 3.12.
 
 ```bash
 git clone https://github.com/wiecuuu77/f1-telemetry-warehouse.git
 cd f1-telemetry-warehouse
-cp .env.example .env              # uzupełnij hasła; opcjonalnie konto F1 (patrz niżej)
-docker compose up -d              # MySQL 8.0 na porcie 3307, schemat i widoki tworzą się same
+cp .env.example .env              # set passwords; optionally an F1 account (see below)
+docker compose up -d              # MySQL 8.0 on port 3307; schema and views are created automatically
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Ładowanie danych:
+Loading data:
 
 ```bash
-python main.py --year 2024 --round 1      # jeden wyścig
-python main.py --year 2024 --round all    # wszystkie rozegrane wyścigi sezonu
+python main.py --year 2024 --round 1      # one race
+python main.py --year 2024 --round all    # every race of the season held so far
 ```
 
-`--round all` pomija wyścigi, które mają już udane ładowanie w `etl_runs`. `--force` przeładowuje wszystko. Błąd jednego wyścigu nie przerywa pozostałych, a na końcu jest podsumowanie. Pierwsze pobranie sezonu trwa kilkanaście minut, kolejne korzystają z cache.
+`--round all` skips races that already have a successful load in `etl_runs`; `--force` reloads everything. A failure in one race does not stop the others, and a summary is printed at the end. The first download of a season takes 10–20 minutes; later runs use the cache.
 
-**Konto F1 (opcjonalne):** z `F1_USERNAME` / `F1_PASSWORD` w `.env` FastF1 pobiera komunikaty Race Control, dzięki czemu okrążenia skasowane za track limits są oznaczane i wykluczane z analiz tempa. Bez konta potok działa, tylko bez tej informacji.
+**F1 account (optional):** with `F1_USERNAME` / `F1_PASSWORD` in `.env`, FastF1 downloads Race Control messages, so laps deleted for track limits are flagged and excluded from pace analysis. Without an account the pipeline still works, just without that information.
 
-Analizy i notebook:
+Analyses and the notebook:
 
 ```bash
 python query.py sql/analysis/02_tyre_management_by_team.sql
@@ -169,9 +173,9 @@ pip install -r requirements-dev.txt && jupyter notebook notebooks/season_2024_an
 ```
 
 <details>
-<summary>Aktualizacja istniejącej bazy po zmianie schematu</summary>
+<summary>Updating an existing database after a schema change</summary>
 
-`docker/init.sql` i `sql/views.sql` wykonują się tylko przy pierwszym starcie pustego wolumenu. Istniejącą bazę aktualizuje się bez kasowania danych:
+`docker/init.sql` and `sql/views.sql` only run on the first start of an empty volume. An existing database is updated without losing data:
 
 ```bash
 python query.py --apply docker/migrations/001_lap_position_and_pits.sql
@@ -179,60 +183,62 @@ python query.py --apply sql/views.sql
 python main.py --year 2024 --round all --force
 ```
 
-`docker compose down -v` kasuje całą bazę, więc używaj go tylko wtedy, gdy chcesz zacząć od zera.
+`docker compose down -v` deletes the whole database; use it only to start from scratch.
 </details>
 
 ---
 
-## Warstwa analityczna
+## Analytics layer
 
-**Widoki** ([`sql/views.sql`](sql/views.sql)):
+**Views** ([`sql/views.sql`](sql/views.sql)):
 
-| Widok | Co liczy |
+| View | What it computes |
 |---|---|
-| `v_stint_degradation` | Degradacja opon na stincie: nachylenie regresji liniowej czasu okrążenia względem wieku opony, liczone w czystym SQL z sum |
-| `v_gap_to_leader` | Strata do lidera na końcu każdego okrążenia (różnica czasu sesji) |
-| `v_pit_stops` | Pit stopy z pozycją i czasem przed zjazdem oraz zmianą mieszanki |
-| `v_undercuts` | Pojedynki undercut: strata przed i po, zysk czasu, czy się udało |
-| `v_driver_race_pace` | Średnie tempo kierowcy na mieszance |
+| `v_stint_degradation` | Tyre degradation per stint: slope of a linear regression of lap time on tyre age, computed in plain SQL from sums |
+| `v_gap_to_leader` | Gap to the leader at the end of every lap (session-time difference) |
+| `v_pit_stops` | Pit stops with position and time before the stop, and the compound change |
+| `v_undercuts` | Undercut duels: gap before and after, time gained, success |
+| `v_driver_race_pace` | A driver's average pace per compound |
 
-**Zapytania** ([`sql/analysis/`](sql/analysis/)), uruchamiane przez `query.py`:
+**Queries** ([`sql/analysis/`](sql/analysis/)), run with `query.py`:
 
-| Plik | Pytanie |
+| File | Question |
 |---|---|
-| `01_tyre_degradation_by_track.sql` | Na których torach opony zużywają się najszybciej? |
-| `02_tyre_management_by_team.sql` | Który zespół najlepiej dba o opony (względem stawki, funkcja okna)? |
-| `03_undercut_attempts.sql` | Najskuteczniejsze undercuty sezonu |
-| `04_undercut_success_by_team.sql` | Jak często undercut działa, według zespołu |
-| `05_race_gap_to_leader.sql` | Przebieg wybranego wyścigu: strata do lidera co 10 okrążeń |
-| `06_season_winning_margins.sql` | Zwycięzcy, przewaga nad P2, okrążenia na prowadzeniu |
+| `01_tyre_degradation_by_track.sql` | On which tracks do tyres degrade fastest? |
+| `02_tyre_management_by_team.sql` | Which team manages its tyres best (relative to the field, window function)? |
+| `03_undercut_attempts.sql` | The most effective undercuts of the season |
+| `04_undercut_success_by_team.sql` | How often the undercut works, by team |
+| `05_race_gap_to_leader.sql` | How a chosen race unfolded: gap to the leader every 10 laps |
+| `06_season_winning_margins.sql` | Winners, margin over P2, laps led |
 
 <details>
-<summary>Jak liczona jest degradacja opon</summary>
+<summary>How tyre degradation is computed</summary>
 
-Dla każdego stintu (min. 8 czystych okrążeń) liczone jest nachylenie prostej regresji czasu okrążenia względem wieku opony:
+For each stint (at least 8 clean laps) the slope of a regression line of lap time against tyre age is computed:
 
 `slope = (n·Σxy − Σx·Σy) / (n·Σx² − (Σx)²)`
 
-Wynik to liczba milisekund, o którą każde kolejne okrążenie na tej oponie jest wolniejsze. MySQL nie ma funkcji regresji, więc wzór jest zapisany wprost na agregatach.
+The result is how many milliseconds slower each additional lap on that tyre is. MySQL has no regression function, so the formula is written directly over aggregates.
 
-![Degradacja na przykładzie jednego stintu](docs/images/stint_degradation_example.png)
+![Degradation for a single stint](docs/images/stint_degradation_example.png)
+
+<sub>Verstappen's second stint (hard tyre) in Bahrain 2024: +61 ms per lap of tyre age.</sub>
 </details>
 
 ---
 
-## Decyzje projektowe i jakość danych
+## Design decisions and data quality
 
-- **Idempotentne ładowanie.** `INSERT ... ON DUPLICATE KEY UPDATE` na kluczu unikalnym okrążenia: ponowne uruchomienie nadpisuje dane bez duplikatów. Każde uruchomienie trafia do `etl_runs` ze statusem RUNNING / SUCCESS / FAILED, a przy błędzie transakcja jest wycofywana.
-- **Zespół przy okrążeniu, nie przy kierowcy.** Kierowcy zmieniają zespoły, czasem w trakcie sezonu. Bearman w 2024 jechał w Ferrari (runda 2) i w Haasie (rundy 17 i 21) i w hurtowni ma poprawnie oba.
-- **Flaga czystego tempa** (`is_valid_pace_lap`) wyklucza 1. okrążenie, wjazd i wyjazd z alei serwisowej, okrążenia pod SC, VSC i żółtą flagą, okrążenia bez czasu i okrążenia skasowane za track limits.
-- **Odstające okrążenia w degradacji.** Pojedyncze bardzo wolne okrążenie potrafiło odwrócić nachylenie całego stintu (np. −3960 ms/okrążenie). Okrążenia wolniejsze o ponad 5% od najszybszego w stincie są pomijane. Ta poprawka zmieniła ranking zespołów (wcześniej na czele był McLaren z −27).
-- **Definicja undercutu.** Liczą się tylko realne pojedynki: obrońca najwyżej 5 s przed atakującym i zjeżdżający 1–5 okrążeń później. Zyski powyżej 30 s (wolny pit stop rywala, awaria) są pomijane jako anomalie.
-- **Wartości `None` zamiast `NaN`.** Wszystkie braki są zamieniane na `None` przed zapisem do MySQL. Testy wyłapały, że w pandas 3 konwersja czasów zwracała `float` i `NaN` zamiast `int` i `None`.
+- **Idempotent loading.** `INSERT ... ON DUPLICATE KEY UPDATE` on the lap's unique key: re-running overwrites data without duplicates. Every run is logged in `etl_runs` as RUNNING / SUCCESS / FAILED, and the transaction is rolled back on error.
+- **Team stored per lap, not per driver.** Drivers change teams, sometimes mid-season. In 2024 Bearman drove for Ferrari (round 2) and Haas (rounds 17 and 21), and the warehouse records both correctly.
+- **Clean pace flag** (`is_valid_pace_lap`) excludes lap 1, pit in and out laps, laps under SC, VSC or yellow flags, laps without a time and laps deleted for track limits.
+- **Outlier laps in degradation.** A single very slow lap could flip the slope of a whole stint (e.g. −3960 ms/lap). Laps more than 5% slower than the stint's best lap are dropped. This fix changed the team ranking (McLaren had been top with −27).
+- **Undercut definition.** Only real duels count: the defender is at most 5 s ahead and pits 1–5 laps after the attacker. Gains above 30 s (a rival's slow stop or failure) are dropped as anomalies.
+- **`None` instead of `NaN`.** All missing values become `None` before being written to MySQL. The tests caught that, under pandas 3, the time conversion returned `float` and `NaN` instead of `int` and `None`.
 
 ---
 
-## Testy i CI
+## Tests and CI
 
 ```bash
 pip install -r requirements-dev.txt
@@ -240,60 +246,62 @@ ruff check .
 pytest
 ```
 
-- **33 testy** na sztucznych danych w formacie FastF1, bez sieci i bez bazy, w mniej niż sekundę:
-  - transformacja: każda reguła flagi tempa osobno, konwersja czasów, wymiary, wyrównanie indeksu;
-  - ładowanie na atrapie połączenia MySQL: liczba parametrów, mapowanie kluczy, SUCCESS / FAILED, rollback;
-  - CLI: `--round all`, pomijanie załadowanych wyścigów, `--force`, kontynuacja po błędzie;
-  - dzielenie skryptów SQL.
-- **GitHub Actions** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): `ruff check` i `pytest` na Pythonie 3.12 przy każdym pushu do `main` i każdym PR.
+- **33 tests** on synthetic FastF1-shaped data, with no network and no database, in under a second:
+  - transform: every pace-flag rule on its own, time conversion, dimensions, index alignment;
+  - load against a fake MySQL connection: parameter count, key mapping, SUCCESS / FAILED, rollback;
+  - CLI: `--round all`, skipping loaded races, `--force`, continuing after a failure;
+  - SQL script splitting.
+- **GitHub Actions** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): `ruff check` and `pytest` on Python 3.12 on every push to `main` and every PR.
 
 ---
 
-## Struktura projektu
+## Project structure
 
 ```
-├── main.py                       # CLI potoku ETL (--year, --round N | all, --force)
-├── query.py                      # uruchamianie zapytań i skryptów SQL
+├── main.py                       # ETL pipeline CLI (--year, --round N | all, --force)
+├── query.py                      # runs SQL queries and scripts
 ├── src/
-│   ├── extract.py                # pobieranie sesji z FastF1 (cache, Race Control)
-│   ├── transform.py              # czyszczenie, flagi, tabele wymiarów i faktów
-│   └── load.py                   # idempotentny zapis do MySQL + etl_runs
+│   ├── extract.py                # loads sessions from FastF1 (cache, Race Control)
+│   ├── transform.py              # cleaning, flags, dimension and fact tables
+│   └── load.py                   # idempotent MySQL load + etl_runs
 ├── docker/
-│   ├── init.sql                  # schemat hurtowni
-│   └── migrations/               # aktualizacje istniejącej bazy
+│   ├── init.sql                  # warehouse schema
+│   └── migrations/               # updates for an existing database
 ├── sql/
-│   ├── views.sql                 # widoki analityczne
-│   └── analysis/                 # zapytania 01–06
+│   ├── views.sql                 # analytics views
+│   └── analysis/                 # queries 01–06
 ├── notebooks/
 │   └── season_2024_analysis.ipynb
-├── docs/images/                  # wykresy zapisywane przez notebook
+├── docs/images/                  # charts saved by the notebook
 ├── tests/                        # pytest: transform, load, CLI, SQL
 ├── docker-compose.yml            # MySQL 8.0 (port 3307)
-└── .github/workflows/ci.yml      # lint + testy
+└── .github/workflows/ci.yml      # lint + tests
 ```
 
----
-
-## Ograniczenia
-
-- **Degradacja nie uwzględnia spalania paliwa.** Bolid traci ok. 1,5 kg paliwa na okrążenie i robi się szybszy, więc prawdziwe zużycie opon jest większe niż wynik. Na kilku torach (Katar, Baku, Monako) wychodzi przez to wartość ujemna.
-- **Brak danych pogodowych.** Wyścigi na mokrym lub przesychającym torze (np. Kanada) zaburzają degradację. Na wykresie Kanada jest pominięta ręcznie.
-- **Wyniki „na mecie”, nie oficjalne.** Kary i dyskwalifikacje po wyścigu nie są uwzględnione: w Belgii 2024 zwycięzcą jest Russell, a nie Hamilton.
-- **Małe próbki undercutu.** Od 6 do 16 prób na zespół, więc różnice między zespołami są orientacyjne.
-- **Jeden sezon.** Hurtownia jest gotowa na kolejne, ale załadowany jest tylko 2024.
+Code comments, CLI messages and the notebook are in Polish.
 
 ---
 
-## Co dalej
+## Limitations
 
-Co jeszcze bym tu zrobił, od najbardziej wartościowego:
+- **Degradation is not fuel-corrected.** A car burns about 1.5 kg of fuel per lap and gets faster, so true tyre wear is higher than the result. On a few tracks (Qatar, Baku, Monaco) this gives negative values.
+- **No weather data.** Wet or drying races (e.g. Canada) distort degradation. Canada is excluded from the chart by hand.
+- **On-track results, not official ones.** Post-race penalties and disqualifications are not applied: Belgium 2024 shows Russell as the winner instead of Hamilton.
+- **Small undercut samples.** 6 to 16 attempts per team, so differences between teams are indicative only.
+- **One season.** The warehouse is ready for more, but only 2024 is loaded.
 
-1. **Korekta degradacji o paliwo.** Dodać do modelu regresji drugi czynnik, numer okrążenia (spadek masy), albo stałą korektę ok. 30–60 ms na okrążenie. Degradacja byłaby wtedy porównywalna między torami i zniknęłyby ujemne wartości. To największa merytoryczna poprawa analiz.
-2. **Pogoda w hurtowni.** Załadować dane pogodowe z FastF1 (`weather=True`: temperatura toru, opady) do tabeli `fact_weather` i oznaczać mokre wyścigi zamiast wykluczać je ręcznie. Przy okazji: czy temperatura toru tłumaczy różnice w degradacji?
-3. **Sezon 2025 i porównanie sezonów.** `--round all --year 2025` jest gotowe. Ciekawe pytania: jak Hamilton w Ferrari wypada względem Leclerca i czy ranking zarządzania oponami jest stabilny między sezonami.
-4. **Oficjalne wyniki.** Dodać `fact_results` z `session.results` (pozycja końcowa, status, punkty, kary), żeby analizy zwycięzców i punktów zgadzały się z oficjalną klasyfikacją.
-5. **Orkiestracja i harmonogram.** Uruchamiać potok automatycznie po każdym wyścigu, np. GitHub Actions z cronem albo Airflow / Dagster. Przy okazji zamienić `print` na `logging` i dodać powiadomienie o statusie FAILED w `etl_runs`.
-6. **Testy SQL na prawdziwej bazie.** Kontener MySQL w CI (service container), który ładuje schemat i mały zestaw danych, a potem sprawdza widoki, np. że `v_undercuts` znajduje znany undercut. Teraz widoki są sprawdzane tylko ręcznie.
-7. **Model danych pod skalę.** Partycjonowanie `fact_laps` po sezonie, opcjonalna tabela telemetrii (prędkość, gaz, hamulec co kilkadziesiąt ms) i rozważenie DuckDB / Parquet do analiz, a MySQL tylko do zapisu.
-8. **Interaktywny dashboard.** Streamlit albo Evidence na widokach SQL: wybór wyścigu i kierowcy, strata do lidera z podpowiedziami po najechaniu, porównanie strategii.
-9. **Drobne porządki.** Przestarzałe `fastf1.Cache.enable_cache` zamienić na nowe API, wydzielić bezpośrednie zależności z pełnego `pip freeze` i przypiąć wersje w `pyproject.toml`.
+---
+
+## What's next
+
+What I would still do here, most valuable first:
+
+1. **Fuel-correct the degradation.** Add a second regressor, the lap number (fuel burn), or a fixed correction of about 30–60 ms per lap. Degradation would then be comparable across tracks and the negative values would disappear. This is the biggest improvement to the analysis itself.
+2. **Weather in the warehouse.** Load FastF1 weather data (`weather=True`: track temperature, rainfall) into a `fact_weather` table and flag wet races instead of excluding them by hand. Then check whether track temperature explains differences in degradation.
+3. **The 2025 season and season-to-season comparison.** `--round all --year 2025` already works. Interesting questions: how Hamilton at Ferrari compares with Leclerc, and whether the tyre-management ranking is stable between seasons.
+4. **Official results.** Add `fact_results` from `session.results` (final position, status, points, penalties) so winner and points analyses match the official classification.
+5. **Orchestration and scheduling.** Run the pipeline automatically after every race, e.g. a scheduled GitHub Actions workflow, Airflow or Dagster. Replace `print` with `logging` and alert on FAILED runs in `etl_runs`.
+6. **SQL tests against a real database.** A MySQL service container in CI that loads the schema and a small dataset and checks the views, e.g. that `v_undercuts` finds a known undercut. Today the views are only checked by hand.
+7. **A data model built for scale.** Partition `fact_laps` by season, add an optional telemetry table (speed, throttle, brake every few dozen ms), and consider DuckDB / Parquet for analysis with MySQL only for writes.
+8. **An interactive dashboard.** Streamlit or Evidence on top of the SQL views: pick a race and driver, gap to the leader with hover tooltips, strategy comparison.
+9. **Housekeeping.** Replace the deprecated `fastf1.Cache.enable_cache` with the new API, split direct dependencies out of the full `pip freeze`, and pin versions in `pyproject.toml`.
