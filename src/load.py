@@ -19,6 +19,17 @@ def get_db_connection():
     )
 
 
+def get_loaded_race_ids() -> set[int]:
+    """race_id wyścigów, które mają w etl_runs co najmniej jedno udane ładowanie."""
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT DISTINCT race_id FROM etl_runs WHERE status = 'SUCCESS'")
+        return {int(row[0]) for row in cursor.fetchall()}
+    finally:
+        conn.close()
+
+
 def clean_val(val):
     """Zamienia wartości NaN/NaT z pandas na czysty Pythonowy None dla MySQL."""
     return None if pd.isna(val) else val
