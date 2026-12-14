@@ -76,7 +76,7 @@ python main.py --year 2024 --round all --force
 ### 4. Warstwa analityczna (`sql/` + `query.py`)
 - Widoki (`sql/views.sql`):
   - `v_driver_race_pace` — średnie tempo kierowcy na mieszance,
-  - `v_stint_degradation` — degradacja opon na stincie: nachylenie regresji czasu okrążenia względem wieku opony (ms/okrążenie, min. 8 czystych okrążeń; bez korekty na spalanie paliwa),
+  - `v_stint_degradation` — degradacja opon na stincie: nachylenie regresji czasu okrążenia względem wieku opony (ms/okrążenie, min. 8 czystych okrążeń, bez okrążeń wolniejszych o > 5% od najszybszego w stincie; bez korekty na spalanie paliwa),
   - `v_gap_to_leader` — strata do lidera na końcu każdego okrążenia,
   - `v_pit_stops` — pit stopy z pozycją i czasem przed zjazdem oraz zmianą mieszanki,
   - `v_undercuts` — pojedynki o pozycję (obrońca ≤ 5 s przed atakującym, zjazd obrońcy 1–5 okrążeń później): strata przed i po, zysk czasu, czy undercut się udał.
@@ -88,17 +88,20 @@ python main.py --year 2024 --round all --force
   5. przebieg wyścigu: strata do lidera co 10 okrążeń (`--race`),
   6. zwycięzcy, przewaga nad P2 i okrążenia na prowadzeniu.
 - Wnioski z sezonu 2024:
-  - najszybsza degradacja: Silverstone i Las Vegas na pośredniej mieszance (ok. 115 ms/okrążenie); najwolniejsza: Zandvoort i Abu Zabi na twardej (ok. 0),
-  - McLaren najlepiej oszczędzał opony (−27 ms/okrążenie względem stawki), Red Bull najgorzej (+21),
+  - najszybsza degradacja mieszanki pośredniej: Las Vegas (113 ms/okrążenie) i Chiny (96); na kilku torach (Katar, Baku, Monako) spalanie paliwa przeważało nad zużyciem opon (wartości ujemne), a Kanada jest zaburzona przesychającym torem,
+  - najdelikatniej z oponami: Ferrari (−11,7 ms/okrążenie względem stawki), najmniej: Alpine (+8,0); różnice są małe,
   - undercut przy zielonej fladze udał się w 43% ze 115 pojedynków, średnio dając 2,6 s,
   - wyniki zgadzają się z rzeczywistymi (np. VER w Bahrajnie +22,457 s, VER na Imoli +0,725 s). Wyjątek: Belgia — dane pokazują kolejność na mecie (RUS), a nie po dyskwalifikacji.
+
+### 5. Notebook z wykresami (`notebooks/season_2024_analysis.ipynb`)
+- Sześć wykresów na widokach i zapytaniach z `sql/`: strata do zwycięzcy okrążenie po okrążeniu (Imola), sposób liczenia degradacji na jednym stincie, degradacja według toru, zarządzanie oponami według zespołu, skuteczność undercutu, przewagi zwycięzców.
+- Zapisany razem z wynikami, więc GitHub pokazuje wykresy bez uruchamiania. Ponowne uruchomienie: `jupyter notebook notebooks/season_2024_analysis.ipynb` (wymaga bazy z sezonem 2024 i `pip install -r requirements-dev.txt`).
 
 ---
 
 ## Do zrobienia (Następne kroki)
 
 1. **Kolejne sezony** — załadować 2025 (`--round all`) i sprawdzić zmianę zespołu (np. HAM → Ferrari).
-2. **Notebook z wykresami (`notebooks/`)** — strata do lidera okrążenie po okrążeniu, degradacja opon na stincie, tempo na mieszankach (dane z widoków).
-3. **Jakość danych** — rozważyć `IsAccurate` z FastF1, odcinanie okrążeń > 107% mediany w flagze tempa, korektę degradacji o spalanie paliwa, oficjalne wyniki po karach (np. Belgia 2024).
-4. **Porządki** — `fastf1.Cache.enable_cache` jest przestarzałe (ostrzeżenie FastF1 3.10), `print` → `logging`, osobny plik z bezpośrednimi zależnościami zamiast pełnego `pip freeze`.
-5. **Dokumentacja portfolio** — diagram architektury, przykładowe wyniki zapytań.
+2. **Jakość danych** — korekta degradacji o spalanie paliwa, dane pogodowe (oznaczenie mokrych wyścigów), rozważyć `IsAccurate` z FastF1, oficjalne wyniki po karach (np. Belgia 2024).
+3. **Porządki** — `fastf1.Cache.enable_cache` jest przestarzałe (ostrzeżenie FastF1 3.10), `print` → `logging`, osobny plik z bezpośrednimi zależnościami zamiast pełnego `pip freeze`.
+4. **Dokumentacja portfolio** — diagram architektury, przykładowe wyniki zapytań.
