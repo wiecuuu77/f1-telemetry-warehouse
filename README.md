@@ -19,6 +19,13 @@ python main.py --year 2024 --round all   # wszystkie rozegrane rundy sezonu
 
 `--round all` pomija wyścigi, które mają już udane ładowanie w `etl_runs`; `--force` przeładowuje wszystko. Błąd jednej rundy nie przerywa pozostałych.
 
+Analizy (wynik jako tabela w terminalu):
+
+```bash
+python query.py sql/analysis/01_tyre_degradation_by_track.sql
+python query.py sql/analysis/05_race_gap_to_leader.sql --race 202401
+```
+
 Testy (bez sieci i bez bazy):
 
 ```bash
@@ -26,19 +33,26 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-**Zmiana schematu:** `docker/init.sql` wykonuje się tylko przy pierwszym starcie pustego wolumenu. Po zmianach w schemacie: `docker compose down -v && docker compose up -d`, a potem ponowne załadowanie wyścigów.
+**Zmiana schematu:** `docker/init.sql` i `sql/views.sql` wykonują się tylko przy pierwszym starcie pustego wolumenu. Istniejącą bazę aktualizuje się bez kasowania danych migracjami z `docker/migrations/` (po kolei), a potem widokami i przeładowaniem:
+
+```bash
+python query.py --apply docker/migrations/001_lap_position_and_pits.sql
+python query.py --apply sql/views.sql
+python main.py --year 2024 --round all --force
+```
 
 ---
 
 ## Status prac (Zrealizowano)
 
 ### 1. Infrastruktura i hurtownia danych (Docker + MySQL)
-- `docker-compose.yml` z MySQL 8.0, trwałym wolumenem `mysql_data`, healthcheckiem i automatycznym wykonaniem `docker/init.sql`.
+- `docker-compose.yml` z MySQL 8.0, trwałym wolumenem `mysql_data`, healthcheckiem i automatycznym wykonaniem `docker/init.sql` oraz `sql/views.sql`.
 - Model gwiazdy (Star Schema):
   - wymiary: `dim_races`, `dim_drivers`, `dim_teams`, `dim_compounds`,
-  - fakty: `fact_laps` (zespół jako `team_id` per okrążenie, bo kierowcy zmieniają zespoły między sezonami; `UNIQUE KEY (race_id, driver_code, lap_number)` pod idempotentny zapis),
+  - fakty: `fact_laps` (zespół jako `team_id` per okrążenie, bo kierowcy zmieniają zespoły między sezonami; pozycja i czas sesji na końcu okrążenia; flagi zjazdu/wyjazdu z boksu; `UNIQUE KEY (race_id, driver_code, lap_number)` pod idempotentny zapis),
   - audyt: `etl_runs`,
-  - widok analityczny: `v_driver_race_pace`.
+  - widoki analityczne w `sql/views.sql` (opis niżej).
+- Migracje istniejącej bazy w `docker/migrations/`.
 - Konfiguracja: publiczny szablon `.env.example`, lokalny `.env` poza Gitem. Port bazy na hoście: `3307` (→ `3306` w kontenerze).
 
 ### 2. Modułowy silnik ETL (`src/` + `main.py`)
@@ -49,18 +63,39 @@ pytest
 - Załadowany cały **sezon 2024** (z kontem F1, więc z oznaczeniem track limits): 24 rundy, 26 604 okrążenia, 22 739 czystych okrążeń tempa, 328 skasowanych; 24 kierowców, 10 zespołów (Bearman: Ferrari w rundzie 2, Haas w rundach 17 i 21).
 
 ### 3. Testy (`tests/` + `pytest`)
-- 30 testów na sztucznych danych, bez sieci i bez bazy:
+- 33 testy na sztucznych danych, bez sieci i bez bazy:
   - `test_transform.py` — konwersja czasów, reguły flagi tempa (1. okrążenie, pit stop, SC/VSC/żółta flaga, brak czasu, track limits), wymiary, wartości `None` dla MySQL, wyrównanie indeksu,
   - `test_load.py` — atrapa połączenia MySQL: liczba parametrów INSERT, mapowanie `team_id` / `compound_id`, statusy SUCCESS / FAILED w `etl_runs`, rollback przy błędzie,
-  - `test_main.py` — CLI (`--round N | all`), pomijanie załadowanych rund, `--force`, kontynuacja po błędzie jednej rundy.
+  - `test_main.py` — CLI (`--round N | all`), pomijanie załadowanych rund, `--force`, kontynuacja po błędzie jednej rundy,
+  - `test_query.py` — dzielenie skryptów SQL na instrukcje (średniki w komentarzach).
+
+### 4. Warstwa analityczna (`sql/` + `query.py`)
+- Widoki (`sql/views.sql`):
+  - `v_driver_race_pace` — średnie tempo kierowcy na mieszance,
+  - `v_stint_degradation` — degradacja opon na stincie: nachylenie regresji czasu okrążenia względem wieku opony (ms/okrążenie, min. 8 czystych okrążeń; bez korekty na spalanie paliwa),
+  - `v_gap_to_leader` — strata do lidera na końcu każdego okrążenia,
+  - `v_pit_stops` — pit stopy z pozycją i czasem przed zjazdem oraz zmianą mieszanki,
+  - `v_undercuts` — pojedynki o pozycję (obrońca ≤ 5 s przed atakującym, zjazd obrońcy 1–5 okrążeń później): strata przed i po, zysk czasu, czy undercut się udał.
+- Zapytania (`sql/analysis/`), uruchamiane przez `query.py`:
+  1. degradacja opon według toru i mieszanki,
+  2. zarządzanie oponami według zespołu (degradacja względem stawki w tym samym wyścigu i na tej samej mieszance),
+  3. najskuteczniejsze undercuty sezonu,
+  4. skuteczność undercutu według zespołu,
+  5. przebieg wyścigu: strata do lidera co 10 okrążeń (`--race`),
+  6. zwycięzcy, przewaga nad P2 i okrążenia na prowadzeniu.
+- Wnioski z sezonu 2024:
+  - najszybsza degradacja: Silverstone i Las Vegas na pośredniej mieszance (ok. 115 ms/okrążenie); najwolniejsza: Zandvoort i Abu Zabi na twardej (ok. 0),
+  - McLaren najlepiej oszczędzał opony (−27 ms/okrążenie względem stawki), Red Bull najgorzej (+21),
+  - undercut przy zielonej fladze udał się w 43% ze 115 pojedynków, średnio dając 2,6 s,
+  - wyniki zgadzają się z rzeczywistymi (np. VER w Bahrajnie +22,457 s, VER na Imoli +0,725 s). Wyjątek: Belgia — dane pokazują kolejność na mecie (RUS), a nie po dyskwalifikacji.
 
 ---
 
 ## Do zrobienia (Następne kroki)
 
 1. **Kolejne sezony** — załadować 2025 (`--round all`) i sprawdzić zmianę zespołu (np. HAM → Ferrari).
-2. **Warstwa analityczna (`sql/` + `notebooks/`)** — zapytania z funkcjami okna: degradacja opon na stincie, zysk z *undercut*, delta do lidera; notebook z wykresami tempa.
-3. **Jakość danych** — rozważyć `IsAccurate` z FastF1 i odcinanie okrążeń > 107% mediany w flagze tempa.
+2. **Notebook z wykresami (`notebooks/`)** — strata do lidera okrążenie po okrążeniu, degradacja opon na stincie, tempo na mieszankach (dane z widoków).
+3. **Jakość danych** — rozważyć `IsAccurate` z FastF1, odcinanie okrążeń > 107% mediany w flagze tempa, korektę degradacji o spalanie paliwa, oficjalne wyniki po karach (np. Belgia 2024).
 4. **CI (GitHub Actions)** — uruchamianie `pytest` (i lintera) przy każdym pushu.
 5. **Porządki** — `fastf1.Cache.enable_cache` jest przestarzałe (ostrzeżenie FastF1 3.10), `print` → `logging`, osobny plik z bezpośrednimi zależnościami zamiast pełnego `pip freeze`.
 6. **Dokumentacja portfolio** — diagram architektury, przykładowe wyniki zapytań.

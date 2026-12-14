@@ -108,9 +108,10 @@ def load_warehouse_data(transformed_data: dict):
             INSERT INTO fact_laps (
                 race_id, driver_code, team_id, compound_id, lap_number, stint_number,
                 tyre_life, lap_time_ms, sector1_ms, sector2_ms, sector3_ms,
-                speed_trap_kmh, track_status, is_deleted, is_valid_pace_lap
+                speed_trap_kmh, track_status, position, lap_end_session_ms,
+                is_pit_in_lap, is_pit_out_lap, is_deleted, is_valid_pace_lap
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
                 team_id = VALUES(team_id),
                 compound_id = VALUES(compound_id),
@@ -122,6 +123,10 @@ def load_warehouse_data(transformed_data: dict):
                 sector3_ms = VALUES(sector3_ms),
                 speed_trap_kmh = VALUES(speed_trap_kmh),
                 track_status = VALUES(track_status),
+                position = VALUES(position),
+                lap_end_session_ms = VALUES(lap_end_session_ms),
+                is_pit_in_lap = VALUES(is_pit_in_lap),
+                is_pit_out_lap = VALUES(is_pit_out_lap),
                 is_deleted = VALUES(is_deleted),
                 is_valid_pace_lap = VALUES(is_valid_pace_lap)
         """
@@ -150,6 +155,12 @@ def load_warehouse_data(transformed_data: dict):
                     if pd.notna(row["speed_trap_kmh"])
                     else None,
                     clean_val(row["track_status"]),
+                    int(row["position"]) if pd.notna(row["position"]) else None,
+                    int(row["lap_end_session_ms"])
+                    if pd.notna(row["lap_end_session_ms"])
+                    else None,
+                    bool(row["is_pit_in_lap"]),
+                    bool(row["is_pit_out_lap"]),
                     bool(row["is_deleted"]),
                     bool(row["is_valid_pace_lap"]),
                 )

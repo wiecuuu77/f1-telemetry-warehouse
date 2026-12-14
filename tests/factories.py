@@ -28,6 +28,8 @@ def make_laps(rows):
         "Sector3Time": td(25.123),
         "SpeedST": 300.5,
         "TrackStatus": "1",
+        "Position": 1.0,
+        "Time": td(3600),
         "PitInTime": NaT,
         "PitOutTime": NaT,
         "Deleted": False,

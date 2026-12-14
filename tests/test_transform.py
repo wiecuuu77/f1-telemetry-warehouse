@@ -118,3 +118,11 @@ def test_fact_laps_align_with_non_default_index(fake_session):
     assert laps["driver_code"].tolist() == ["VER", "VER", "VER", "BEA", "BEA"]
     assert laps["lap_number"].tolist() == [1, 2, 3, 2, 3]
     assert laps["team_name"].notna().all()
+
+
+def test_fact_laps_position_session_time_and_pit_flags(fake_session):
+    laps = transform_session_data(fake_session, race_id=202402)["laps"]
+    assert laps["lap_end_session_ms"].tolist() == [3600000] * 5
+    assert laps["position"].tolist() == [1, 1, 1, 1, 1]
+    assert laps["is_pit_in_lap"].tolist() == [False, False, True, False, False]
+    assert laps["is_pit_out_lap"].tolist() == [False] * 5

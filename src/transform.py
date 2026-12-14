@@ -84,6 +84,12 @@ def transform_session_data(session: fastf1.core.Session, race_id: int) -> dict:
     fact_df["speed_trap_kmh"] = laps["SpeedST"]
     fact_df["track_status"] = laps["TrackStatus"].astype(str)
 
+    # Pozycja i czas sesji na końcu okrążenia - podstawa do strat czasowych między kierowcami
+    fact_df["position"] = laps["Position"]
+    fact_df["lap_end_session_ms"] = timedelta_to_ms(laps["Time"])
+    fact_df["is_pit_in_lap"] = laps["PitInTime"].notna()
+    fact_df["is_pit_out_lap"] = laps["PitOutTime"].notna()
+
     fact_df["is_deleted"] = _bool_column(laps, "Deleted")
     fact_df["is_valid_pace_lap"] = compute_valid_pace_flag(laps)
 
