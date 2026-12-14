@@ -5,7 +5,9 @@ import fastf1
 def timedelta_to_ms(series: pd.Series) -> pd.Series:
     """Zamienia kolumnę Timedelta na milisekundy (int), a braki (NaT) na None."""
     ms = (series.dt.total_seconds() * 1000).round()
-    return ms.astype(object).apply(lambda x: int(x) if pd.notna(x) else None)
+    # dtype=object wprost: .apply() w pandas 3 zamieniał wynik z powrotem na float/NaN
+    values = [int(x) if pd.notna(x) else None for x in ms]
+    return pd.Series(values, index=series.index, dtype=object)
 
 
 def _bool_column(laps: pd.DataFrame, column: str) -> pd.Series:

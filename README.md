@@ -19,6 +19,13 @@ python main.py --year 2024 --round all   # wszystkie rozegrane rundy sezonu
 
 `--round all` pomija wyścigi, które mają już udane ładowanie w `etl_runs`; `--force` przeładowuje wszystko. Błąd jednej rundy nie przerywa pozostałych.
 
+Testy (bez sieci i bez bazy):
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
 **Zmiana schematu:** `docker/init.sql` wykonuje się tylko przy pierwszym starcie pustego wolumenu. Po zmianach w schemacie: `docker compose down -v && docker compose up -d`, a potem ponowne załadowanie wyścigów.
 
 ---
@@ -41,14 +48,19 @@ python main.py --year 2024 --round all   # wszystkie rozegrane rundy sezonu
 - `main.py` — CLI (`--year`, `--round N | all`, `--force`), `race_id = rok * 100 + runda` (np. `202401`).
 - Załadowany cały **sezon 2024** (z kontem F1, więc z oznaczeniem track limits): 24 rundy, 26 604 okrążenia, 22 739 czystych okrążeń tempa, 328 skasowanych; 24 kierowców, 10 zespołów (Bearman: Ferrari w rundzie 2, Haas w rundach 17 i 21).
 
+### 3. Testy (`tests/` + `pytest`)
+- 30 testów na sztucznych danych, bez sieci i bez bazy:
+  - `test_transform.py` — konwersja czasów, reguły flagi tempa (1. okrążenie, pit stop, SC/VSC/żółta flaga, brak czasu, track limits), wymiary, wartości `None` dla MySQL, wyrównanie indeksu,
+  - `test_load.py` — atrapa połączenia MySQL: liczba parametrów INSERT, mapowanie `team_id` / `compound_id`, statusy SUCCESS / FAILED w `etl_runs`, rollback przy błędzie,
+  - `test_main.py` — CLI (`--round N | all`), pomijanie załadowanych rund, `--force`, kontynuacja po błędzie jednej rundy.
+
 ---
 
 ## Do zrobienia (Następne kroki)
 
-1. **Testy jednostkowe (`tests/`)** — `pytest` dla `transform.py` (`timedelta_to_ms`, `compute_valid_pace_flag`) na małych, sztucznych DataFrame'ach, bez sieci.
-2. **Kolejne sezony** — załadować 2025 (`--round all`) i sprawdzić zmianę zespołu (np. HAM → Ferrari).
-3. **Warstwa analityczna (`sql/` + `notebooks/`)** — zapytania z funkcjami okna: degradacja opon na stincie, zysk z *undercut*, delta do lidera; notebook z wykresami tempa.
-4. **Jakość danych** — rozważyć `IsAccurate` z FastF1 i odcinanie okrążeń > 107% mediany w flagze tempa.
-5. **CI (GitHub Actions)** — lint + testy przy każdym pushu.
-6. **Porządki** — `fastf1.Cache.enable_cache` jest przestarzałe (ostrzeżenie FastF1 3.10), `print` → `logging`, osobny plik z bezpośrednimi zależnościami zamiast pełnego `pip freeze`.
-7. **Dokumentacja portfolio** — diagram architektury, przykładowe wyniki zapytań.
+1. **Kolejne sezony** — załadować 2025 (`--round all`) i sprawdzić zmianę zespołu (np. HAM → Ferrari).
+2. **Warstwa analityczna (`sql/` + `notebooks/`)** — zapytania z funkcjami okna: degradacja opon na stincie, zysk z *undercut*, delta do lidera; notebook z wykresami tempa.
+3. **Jakość danych** — rozważyć `IsAccurate` z FastF1 i odcinanie okrążeń > 107% mediany w flagze tempa.
+4. **CI (GitHub Actions)** — uruchamianie `pytest` (i lintera) przy każdym pushu.
+5. **Porządki** — `fastf1.Cache.enable_cache` jest przestarzałe (ostrzeżenie FastF1 3.10), `print` → `logging`, osobny plik z bezpośrednimi zależnościami zamiast pełnego `pip freeze`.
+6. **Dokumentacja portfolio** — diagram architektury, przykładowe wyniki zapytań.
