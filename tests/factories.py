@@ -1,0 +1,35 @@
+"""Fabryki sztucznych danych w formacie FastF1."""
+
+import pandas as pd
+
+NaT = pd.NaT
+
+
+def td(seconds):
+    return pd.Timedelta(seconds=seconds) if seconds is not None else NaT
+
+
+def make_laps(rows):
+    """Buduje DataFrame okrążeń w formacie FastF1 z listy słowników.
+
+    Każdy wiersz zaczyna od wartości „czystego” okrążenia, a test nadpisuje tylko
+    to, co go interesuje.
+    """
+    base = {
+        "Driver": "VER",
+        "Team": "Red Bull Racing",
+        "LapNumber": 2,
+        "Stint": 1.0,
+        "TyreLife": 2.0,
+        "Compound": "SOFT",
+        "LapTime": td(95.123),
+        "Sector1Time": td(30.0),
+        "Sector2Time": td(40.0),
+        "Sector3Time": td(25.123),
+        "SpeedST": 300.5,
+        "TrackStatus": "1",
+        "PitInTime": NaT,
+        "PitOutTime": NaT,
+        "Deleted": False,
+    }
+    return pd.DataFrame([{**base, **row} for row in rows])

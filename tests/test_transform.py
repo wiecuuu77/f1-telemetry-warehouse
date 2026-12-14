@@ -1,0 +1,120 @@
+import pandas as pd
+import pytest
+
+from src.transform import (
+    compute_valid_pace_flag,
+    timedelta_to_ms,
+    transform_session_data,
+)
+from tests.factories import make_laps, td
+
+
+# --- timedelta_to_ms -------------------------------------------------------
+
+
+def test_timedelta_to_ms_rounds_to_int_milliseconds():
+    result = timedelta_to_ms(pd.Series([td(95.1234), td(60.0006)]))
+    assert result.tolist() == [95123, 60001]
+    assert all(type(v) is int for v in result)
+
+
+def test_timedelta_to_ms_maps_missing_to_none():
+    result = timedelta_to_ms(pd.Series([td(90), pd.NaT]))
+    assert result.tolist() == [90000, None]
+
+
+# --- compute_valid_pace_flag ----------------------------------------------
+
+
+def test_clean_lap_is_valid(clean_lap):
+    assert compute_valid_pace_flag(clean_lap).tolist() == [True]
+
+
+@pytest.mark.parametrize(
+    "override, reason",
+    [
+        ({"LapNumber": 1}, "pierwsze okrążenie"),
+        ({"PitInTime": td(3000)}, "zjazd do boksu"),
+        ({"PitOutTime": td(3000)}, "wyjazd z boksu"),
+        ({"TrackStatus": "4"}, "Safety Car"),
+        ({"TrackStatus": "6"}, "VSC"),
+        ({"TrackStatus": "12"}, "żółta flaga w trakcie okrążenia"),
+        ({"LapTime": pd.NaT}, "brak czasu okrążenia"),
+        ({"Deleted": True}, "skasowane za track limits"),
+    ],
+)
+def test_lap_is_excluded_from_pace(override, reason):
+    laps = make_laps([override])
+    assert compute_valid_pace_flag(laps).tolist() == [False], reason
+
+
+def test_missing_deleted_info_does_not_exclude_lap():
+    """Bez konta F1 kolumna Deleted bywa pusta — okrążenie ma wtedy zostać."""
+    laps = make_laps([{"Deleted": None}])
+    assert compute_valid_pace_flag(laps).tolist() == [True]
+
+
+def test_missing_deleted_column_does_not_exclude_lap(clean_lap):
+    laps = clean_lap.drop(columns=["Deleted"])
+    assert compute_valid_pace_flag(laps).tolist() == [True]
+
+
+# --- transform_session_data -----------------------------------------------
+
+
+def test_race_dimension(fake_session):
+    race = transform_session_data(fake_session, race_id=202402)["race"]
+    assert race == {
+        "race_id": 202402,
+        "season": 2024,
+        "round_number": 2,
+        "grand_prix_name": "Saudi Arabian Grand Prix",
+        "circuit_name": "Jeddah",
+        "race_date": "2024-03-09",
+    }
+
+
+def test_drivers_dimension_has_full_names_and_no_team(fake_session):
+    drivers = transform_session_data(fake_session, race_id=202402)["drivers"]
+    assert drivers.to_dict("records") == [
+        {"driver_code": "VER", "full_name": "Max Verstappen"},
+        {"driver_code": "BEA", "full_name": "Oliver Bearman"},
+    ]
+
+
+def test_teams_and_compounds_are_unique_and_skip_missing(fake_session):
+    result = transform_session_data(fake_session, race_id=202402)
+    assert result["teams"] == ["Red Bull Racing", "Ferrari"]
+    assert result["compounds"] == ["SOFT", "HARD"]
+
+
+def test_fact_laps_values(fake_session):
+    laps = transform_session_data(fake_session, race_id=202402)["laps"]
+
+    assert len(laps) == 5
+    assert (laps["race_id"] == 202402).all()
+    assert laps["team_name"].tolist() == [
+        "Red Bull Racing",
+        "Red Bull Racing",
+        "Red Bull Racing",
+        "Ferrari",
+        "Ferrari",
+    ]
+    assert laps.loc[1, "lap_time_ms"] == 95123
+    assert laps["is_valid_pace_lap"].tolist() == [False, True, False, False, False]
+    assert laps["is_deleted"].tolist() == [False, False, False, True, False]
+
+
+def test_fact_laps_missing_values_are_none_for_mysql(fake_session):
+    last_lap = transform_session_data(fake_session, race_id=202402)["laps"].iloc[4]
+    for column in ["compound_name", "stint_number", "tyre_life", "lap_time_ms", "speed_trap_kmh"]:
+        assert last_lap[column] is None, column
+
+
+def test_fact_laps_align_with_non_default_index(fake_session):
+    """Indeks laps nie musi zaczynać się od 0 — kolumny nie mogą się przesunąć."""
+    fake_session.laps.index = [10, 11, 12, 13, 14]
+    laps = transform_session_data(fake_session, race_id=202402)["laps"]
+    assert laps["driver_code"].tolist() == ["VER", "VER", "VER", "BEA", "BEA"]
+    assert laps["lap_number"].tolist() == [1, 2, 3, 2, 3]
+    assert laps["team_name"].notna().all()
