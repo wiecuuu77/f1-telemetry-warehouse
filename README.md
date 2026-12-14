@@ -13,8 +13,11 @@ cp .env.example .env            # uzupełnij hasła (opcjonalnie F1_USERNAME / F
 docker compose up -d            # MySQL 8.0 na porcie 3307
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python main.py --year 2024 --round 1
+python main.py --year 2024 --round 1     # jedna runda
+python main.py --year 2024 --round all   # wszystkie rozegrane rundy sezonu
 ```
+
+`--round all` pomija wyścigi, które mają już udane ładowanie w `etl_runs`; `--force` przeładowuje wszystko. Błąd jednej rundy nie przerywa pozostałych.
 
 **Zmiana schematu:** `docker/init.sql` wykonuje się tylko przy pierwszym starcie pustego wolumenu. Po zmianach w schemacie: `docker compose down -v && docker compose up -d`, a potem ponowne załadowanie wyścigów.
 
@@ -35,17 +38,15 @@ python main.py --year 2024 --round 1
 - `src/extract.py` — pobieranie sesji wyścigu z `Fast-F1` z lokalnym cache w `cache/`, razem z komunikatami Race Control. Opcjonalne konto F1 (`F1_USERNAME` / `F1_PASSWORD` w `.env`) — bez niego komunikaty się nie pobiorą.
 - `src/transform.py` — czyszczenie danych, `Timedelta` → milisekundy (`int`), braki → `None`, flagi `is_deleted` (track limits) i `is_valid_pace_lap` (bez 1. okrążenia, pit stopów, SC/VSC/żółtych flag, okrążeń bez czasu i skasowanych).
 - `src/load.py` — idempotentne ładowanie wymiarów i faktów (`INSERT ... ON DUPLICATE KEY UPDATE`), sterownik `use_pure=True`, log każdego uruchomienia w `etl_runs` (RUNNING / SUCCESS / FAILED).
-- `main.py` — CLI (`--year`, `--round`), `race_id = rok * 100 + runda` (np. `202401`).
-- Załadowane wyścigi (z kontem F1, więc z oznaczeniem track limits):
-  - **GP Bahrajnu 2024** — 1129 okrążeń, 988 czystych okrążeń tempa, 20 skasowanych,
-  - **GP Arabii Saudyjskiej 2024** — 901 okrążeń, 786 czystych okrążeń tempa, 16 skasowanych.
+- `main.py` — CLI (`--year`, `--round N | all`, `--force`), `race_id = rok * 100 + runda` (np. `202401`).
+- Załadowany cały **sezon 2024** (z kontem F1, więc z oznaczeniem track limits): 24 rundy, 26 604 okrążenia, 22 739 czystych okrążeń tempa, 328 skasowanych; 24 kierowców, 10 zespołów (Bearman: Ferrari w rundzie 2, Haas w rundach 17 i 21).
 
 ---
 
 ## Do zrobienia (Następne kroki)
 
 1. **Testy jednostkowe (`tests/`)** — `pytest` dla `transform.py` (`timedelta_to_ms`, `compute_valid_pace_flag`) na małych, sztucznych DataFrame'ach, bez sieci.
-2. **Zasilenie kolejnych rund** — pętla po całym sezonie 2024 (np. `--round all`), potem 2025 (test zmiany zespołu, np. HAM → Ferrari).
+2. **Kolejne sezony** — załadować 2025 (`--round all`) i sprawdzić zmianę zespołu (np. HAM → Ferrari).
 3. **Warstwa analityczna (`sql/` + `notebooks/`)** — zapytania z funkcjami okna: degradacja opon na stincie, zysk z *undercut*, delta do lidera; notebook z wykresami tempa.
 4. **Jakość danych** — rozważyć `IsAccurate` z FastF1 i odcinanie okrążeń > 107% mediany w flagze tempa.
 5. **CI (GitHub Actions)** — lint + testy przy każdym pushu.
