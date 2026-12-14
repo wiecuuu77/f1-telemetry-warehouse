@@ -24,9 +24,23 @@ GROUP BY r.season, r.grand_prix_name, d.driver_code, t.team_name, c.compound_nam
 
 -- Degradacja opon na stincie: nachylenie prostej regresji czasu okrążenia
 -- względem wieku opony (ms na każde kolejne okrążenie opony).
+-- Pomija okrążenia wolniejsze o ponad 5% od najszybszego w stincie (ruch, błędy,
+-- pojedyncze wolne okrążenia), bo jedno takie okrążenie potrafi odwrócić nachylenie.
 -- Uwaga: w tym czasie bolid spala paliwo i robi się szybszy, więc rzeczywiste
--- zużycie opony jest większe niż wynik (wartość ujemna = paliwo „wygrało”).
+-- zużycie opony jest większe niż wynik (wartość ujemna = paliwo lub
+-- przesychający tor „wygrały”).
 CREATE OR REPLACE VIEW v_stint_degradation AS
+WITH pace AS (
+    SELECT
+        f.*,
+        MIN(f.lap_time_ms) OVER (
+            PARTITION BY f.race_id, f.driver_code, f.stint_number
+        ) AS stint_best_ms
+    FROM fact_laps f
+    WHERE f.is_valid_pace_lap = TRUE
+      AND f.tyre_life IS NOT NULL
+      AND f.stint_number IS NOT NULL
+)
 SELECT
     f.race_id,
     r.season,
@@ -45,13 +59,11 @@ SELECT
         / NULLIF(COUNT(*) * SUM(f.tyre_life * f.tyre_life) - SUM(f.tyre_life) * SUM(f.tyre_life), 0),
         1
     ) AS deg_ms_per_lap
-FROM fact_laps f
+FROM pace f
 JOIN dim_races r ON f.race_id = r.race_id
 LEFT JOIN dim_teams t ON f.team_id = t.team_id
 LEFT JOIN dim_compounds c ON f.compound_id = c.compound_id
-WHERE f.is_valid_pace_lap = TRUE
-  AND f.tyre_life IS NOT NULL
-  AND f.stint_number IS NOT NULL
+WHERE f.lap_time_ms <= f.stint_best_ms * 1.05
 GROUP BY f.race_id, r.season, r.round_number, r.grand_prix_name,
          f.driver_code, t.team_name, c.compound_name, f.stint_number
 HAVING COUNT(*) >= 8;
