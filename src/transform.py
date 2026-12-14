@@ -1,5 +1,5 @@
-import pandas as pd
 import fastf1
+import pandas as pd
 
 
 def timedelta_to_ms(series: pd.Series) -> pd.Series:

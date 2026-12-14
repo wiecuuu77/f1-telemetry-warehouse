@@ -1,5 +1,6 @@
 import os
 from datetime import datetime
+
 import mysql.connector
 import pandas as pd
 from dotenv import load_dotenv
@@ -11,7 +12,7 @@ def get_db_connection():
     """Tworzy połączenie z bazą danych MySQL na podstawie pliku .env."""
     return mysql.connector.connect(
         host=os.getenv("MYSQL_HOST", "127.0.0.1"),
-        port=int(os.getenv("MYSQL_PORT", 3307)),
+        port=int(os.getenv("MYSQL_PORT", "3307")),
         user=os.getenv("MYSQL_USER", "f1_user"),
         password=os.getenv("MYSQL_PASSWORD", "f1_password_here"),
         database=os.getenv("MYSQL_DATABASE", "f1_warehouse"),

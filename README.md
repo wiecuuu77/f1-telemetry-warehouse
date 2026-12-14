@@ -1,5 +1,7 @@
 # F1 Telemetry & Race Strategy Warehouse
 
+[![CI](https://github.com/wiecuuu77/f1-telemetry-warehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/wiecuuu77/f1-telemetry-warehouse/actions/workflows/ci.yml)
+
 Projekt hurtowni danych oraz modułowego potoku ETL opartego na danych okrążeń Formuły 1 (`Fast-F1`), zaprojektowanego w modelu gwiazdy (Star Schema) w bazie MySQL uruchamianej w kontenerze Docker.
 
 > README robocze: notatki o tym, co jest zrobione i co dalej. Wersja „portfolio” na końcu prac.
@@ -26,10 +28,11 @@ python query.py sql/analysis/01_tyre_degradation_by_track.sql
 python query.py sql/analysis/05_race_gap_to_leader.sql --race 202401
 ```
 
-Testy (bez sieci i bez bazy):
+Testy i linter (bez sieci i bez bazy; to samo uruchamia CI na GitHubie):
 
 ```bash
 pip install -r requirements-dev.txt
+ruff check .
 pytest
 ```
 
@@ -68,6 +71,7 @@ python main.py --year 2024 --round all --force
   - `test_load.py` — atrapa połączenia MySQL: liczba parametrów INSERT, mapowanie `team_id` / `compound_id`, statusy SUCCESS / FAILED w `etl_runs`, rollback przy błędzie,
   - `test_main.py` — CLI (`--round N | all`), pomijanie załadowanych rund, `--force`, kontynuacja po błędzie jednej rundy,
   - `test_query.py` — dzielenie skryptów SQL na instrukcje (średniki w komentarzach).
+- CI (`.github/workflows/ci.yml`): `ruff check` + `pytest` na Pythonie 3.12 przy każdym pushu do `main` i każdym PR. Reguły lintera w `ruff.toml`.
 
 ### 4. Warstwa analityczna (`sql/` + `query.py`)
 - Widoki (`sql/views.sql`):
@@ -96,6 +100,5 @@ python main.py --year 2024 --round all --force
 1. **Kolejne sezony** — załadować 2025 (`--round all`) i sprawdzić zmianę zespołu (np. HAM → Ferrari).
 2. **Notebook z wykresami (`notebooks/`)** — strata do lidera okrążenie po okrążeniu, degradacja opon na stincie, tempo na mieszankach (dane z widoków).
 3. **Jakość danych** — rozważyć `IsAccurate` z FastF1, odcinanie okrążeń > 107% mediany w flagze tempa, korektę degradacji o spalanie paliwa, oficjalne wyniki po karach (np. Belgia 2024).
-4. **CI (GitHub Actions)** — uruchamianie `pytest` (i lintera) przy każdym pushu.
-5. **Porządki** — `fastf1.Cache.enable_cache` jest przestarzałe (ostrzeżenie FastF1 3.10), `print` → `logging`, osobny plik z bezpośrednimi zależnościami zamiast pełnego `pip freeze`.
-6. **Dokumentacja portfolio** — diagram architektury, przykładowe wyniki zapytań.
+4. **Porządki** — `fastf1.Cache.enable_cache` jest przestarzałe (ostrzeżenie FastF1 3.10), `print` → `logging`, osobny plik z bezpośrednimi zależnościami zamiast pełnego `pip freeze`.
+5. **Dokumentacja portfolio** — diagram architektury, przykładowe wyniki zapytań.
