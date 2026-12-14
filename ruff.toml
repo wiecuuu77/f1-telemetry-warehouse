@@ -1,0 +1,8 @@
+target-version = "py312"
+line-length = 100
+extend-exclude = ["cache", "notebooks"]
+
+[lint]
+# E/F: błędy i nieużywane nazwy, I: kolejność importów, B: typowe pułapki, UP: nowsza składnia
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]  # długość linii pilnuje formatter

@@ -1,11 +1,11 @@
 import argparse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import fastf1
 
 from src.extract import CACHE_DIR, fetch_race_session
-from src.transform import transform_session_data
 from src.load import get_loaded_race_ids, load_warehouse_data
+from src.transform import transform_session_data
 
 
 def make_race_id(year: int, round_number: int) -> int:
@@ -29,7 +29,7 @@ def completed_rounds(year: int) -> list[int]:
     """Numery rund sezonu, których wyścig już się odbył (bez testów przedsezonowych)."""
     fastf1.Cache.enable_cache(CACHE_DIR)
     schedule = fastf1.get_event_schedule(year, include_testing=False)
-    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    now_utc = datetime.now(UTC).replace(tzinfo=None)
     finished = schedule[schedule["Session5DateUtc"] < now_utc]
     return [int(r) for r in finished["RoundNumber"]]
 
@@ -65,7 +65,7 @@ def parse_round(value: str):
     try:
         return int(value)
     except ValueError:
-        raise argparse.ArgumentTypeError("podaj numer rundy albo 'all'")
+        raise argparse.ArgumentTypeError("podaj numer rundy albo 'all'") from None
 
 
 if __name__ == "__main__":

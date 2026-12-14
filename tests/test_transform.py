@@ -8,7 +8,6 @@ from src.transform import (
 )
 from tests.factories import make_laps, td
 
-
 # --- timedelta_to_ms -------------------------------------------------------
 
 

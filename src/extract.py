@@ -1,4 +1,5 @@
 import os
+
 import fastf1
 from dotenv import load_dotenv
 
