@@ -8,6 +8,30 @@ def timedelta_to_ms(series: pd.Series) -> pd.Series:
     return ms.astype(object).apply(lambda x: int(x) if pd.notna(x) else None)
 
 
+def _bool_column(laps: pd.DataFrame, column: str) -> pd.Series:
+    """Zwraca kolumnę logiczną; brak kolumny lub brak wartości traktuje jako False."""
+    if column not in laps.columns:
+        return pd.Series(False, index=laps.index)
+    return laps[column].astype("boolean").fillna(False).astype(bool)
+
+
+def compute_valid_pace_flag(laps: pd.DataFrame) -> pd.Series:
+    """Flaga czystego tempa wyścigowego.
+
+    Wyklucza: 1. okrążenie, okrążenia wjazdowe/wyjazdowe z alei serwisowej,
+    okrążenia pod SC/VSC/żółtą flagą (TrackStatus inny niż '1'),
+    okrążenia bez czasu oraz okrążenia skasowane za track limits.
+    """
+    return (
+        (laps["LapNumber"] > 1)
+        & laps["PitInTime"].isna()
+        & laps["PitOutTime"].isna()
+        & (laps["TrackStatus"].astype(str) == "1")
+        & laps["LapTime"].notna()
+        & ~_bool_column(laps, "Deleted")
+    )
+
+
 def transform_session_data(session: fastf1.core.Session, race_id: int) -> dict:
     """Czyści dane sesji i zwraca gotowe słowniki/DataFrame'y pod tabele wymiarów i faktów."""
     laps = session.laps.copy()
@@ -22,77 +46,78 @@ def transform_session_data(session: fastf1.core.Session, race_id: int) -> dict:
         "race_date": session.event["EventDate"].strftime("%Y-%m-%d"),
     }
 
-    # 2. Wymiar kierowców (dim_drivers)
+    # 2. Wymiar kierowców (dim_drivers) - bez zespołu, bo ten zmienia się między sezonami
     drivers_df = (
-        laps[["Driver", "Team"]]
-        .drop_duplicates(subset=["Driver"])
-        .rename(columns={"Driver": "driver_code", "Team": "team_name"})
+        laps[["Driver"]]
+        .drop_duplicates()
+        .rename(columns={"Driver": "driver_code"})
+        .reset_index(drop=True)
     )
-    # Pobieramy pełne imię i nazwisko z wyników sesji
     results_map = session.results.set_index("Abbreviation")["FullName"].to_dict()
     drivers_df["full_name"] = (
         drivers_df["driver_code"].map(results_map).fillna(drivers_df["driver_code"])
     )
 
-    # 3. Wymiar mieszanek opon (dim_compounds)
+    # 3. Wymiary zespołów i mieszanek opon (dim_teams, dim_compounds)
+    teams = [str(t) for t in laps["Team"].dropna().unique() if str(t).strip() != ""]
     compounds = [
         str(c) for c in laps["Compound"].dropna().unique() if str(c).strip() != ""
     ]
 
-    # 4. Tabela faktów (fact_laps)
-    fact_df = pd.DataFrame()
-    fact_df["race_id"] = [race_id] * len(laps)
+    # 4. Tabela faktów (fact_laps) - indeks zgodny z `laps`, żeby kolumny się wyrównały
+    fact_df = pd.DataFrame(index=laps.index)
+    fact_df["race_id"] = race_id
     fact_df["driver_code"] = laps["Driver"].astype(str)
-    fact_df["compound_name"] = laps["Compound"].where(laps["Compound"].notna(), None)
+    fact_df["team_name"] = laps["Team"]
+    fact_df["compound_name"] = laps["Compound"]
     fact_df["lap_number"] = laps["LapNumber"].astype(int)
-    fact_df["stint_number"] = laps["Stint"].where(laps["Stint"].notna(), None)
-    fact_df["tyre_life"] = laps["TyreLife"].where(laps["TyreLife"].notna(), None)
+    fact_df["stint_number"] = laps["Stint"]
+    fact_df["tyre_life"] = laps["TyreLife"]
 
     fact_df["lap_time_ms"] = timedelta_to_ms(laps["LapTime"])
     fact_df["sector1_ms"] = timedelta_to_ms(laps["Sector1Time"])
     fact_df["sector2_ms"] = timedelta_to_ms(laps["Sector2Time"])
     fact_df["sector3_ms"] = timedelta_to_ms(laps["Sector3Time"])
 
-    fact_df["speed_trap_kmh"] = laps["SpeedST"].where(laps["SpeedST"].notna(), None)
+    fact_df["speed_trap_kmh"] = laps["SpeedST"]
     fact_df["track_status"] = laps["TrackStatus"].astype(str)
 
-    # Flaga czystego tempa wyścigowego (bez 1. okrążenia, pit stopów i Safety Cara)
-    fact_df["is_valid_pace_lap"] = (
-        (laps["LapNumber"] > 1)
-        & (laps["PitInTime"].isna())
-        & (laps["PitOutTime"].isna())
-        & (laps["TrackStatus"].astype(str) == "1")
-        & (laps["LapTime"].notna())
-    )
+    fact_df["is_deleted"] = _bool_column(laps, "Deleted")
+    fact_df["is_valid_pace_lap"] = compute_valid_pace_flag(laps)
 
     # Zamiana wszystkich pozostałych NaN z pandas na czyste None dla MySQL
-    fact_df = fact_df.where(pd.notna(fact_df), None)
+    fact_df = fact_df.astype(object).where(pd.notna(fact_df), None)
+    fact_df = fact_df.reset_index(drop=True)
 
     return {
         "race": race_info,
         "drivers": drivers_df,
+        "teams": teams,
         "compounds": compounds,
         "laps": fact_df,
     }
 
 
 if __name__ == "__main__":
-    from extract import fetch_race_session
+    from src.extract import fetch_race_session
 
     session = fetch_race_session(2024, 1)
     transformed = transform_session_data(session, race_id=202401)
 
     print("Wyścig:", transformed["race"])
+    print("Zespoły:", transformed["teams"])
     print("Mieszanki:", transformed["compounds"])
     print("\nPrzykładowe oczyszczone okrążenia:")
     print(
         transformed["laps"][
             [
                 "driver_code",
+                "team_name",
                 "lap_number",
                 "lap_time_ms",
                 "compound_name",
                 "tyre_life",
+                "is_deleted",
                 "is_valid_pace_lap",
             ]
         ].head(10)
