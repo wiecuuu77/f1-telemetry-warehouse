@@ -39,9 +39,7 @@ python main.py --year 2024 --round all   # wszystkie rozegrane rundy sezonu
 - `src/transform.py` — czyszczenie danych, `Timedelta` → milisekundy (`int`), braki → `None`, flagi `is_deleted` (track limits) i `is_valid_pace_lap` (bez 1. okrążenia, pit stopów, SC/VSC/żółtych flag, okrążeń bez czasu i skasowanych).
 - `src/load.py` — idempotentne ładowanie wymiarów i faktów (`INSERT ... ON DUPLICATE KEY UPDATE`), sterownik `use_pure=True`, log każdego uruchomienia w `etl_runs` (RUNNING / SUCCESS / FAILED).
 - `main.py` — CLI (`--year`, `--round N | all`, `--force`), `race_id = rok * 100 + runda` (np. `202401`).
-- Załadowane wyścigi (z kontem F1, więc z oznaczeniem track limits):
-  - **GP Bahrajnu 2024** — 1129 okrążeń, 988 czystych okrążeń tempa, 20 skasowanych,
-  - **GP Arabii Saudyjskiej 2024** — 901 okrążeń, 786 czystych okrążeń tempa, 16 skasowanych.
+- Załadowany cały **sezon 2024** (z kontem F1, więc z oznaczeniem track limits): 24 rundy, 26 604 okrążenia, 22 739 czystych okrążeń tempa, 328 skasowanych; 24 kierowców, 10 zespołów (Bearman: Ferrari w rundzie 2, Haas w rundach 17 i 21).
 
 ---
 
