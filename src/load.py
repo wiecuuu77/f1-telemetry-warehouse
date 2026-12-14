@@ -64,16 +64,24 @@ def load_warehouse_data(transformed_data: dict):
         for _, row in transformed_data["drivers"].iterrows():
             cursor.execute(
                 """
-                INSERT INTO dim_drivers (driver_code, full_name, team_name)
-                VALUES (%s, %s, %s)
+                INSERT INTO dim_drivers (driver_code, full_name)
+                VALUES (%s, %s)
                 ON DUPLICATE KEY UPDATE
-                    full_name = VALUES(full_name),
-                    team_name = VALUES(team_name)
+                    full_name = VALUES(full_name)
                 """,
-                (row["driver_code"], row["full_name"], row["team_name"]),
+                (row["driver_code"], row["full_name"]),
             )
 
-        # 4. Ładowanie dim_compounds i pobranie mapy nazwa -> compound_id
+        # 4. Ładowanie dim_teams i pobranie mapy nazwa -> team_id
+        for team in transformed_data["teams"]:
+            cursor.execute(
+                "INSERT IGNORE INTO dim_teams (team_name) VALUES (%s)", (team,)
+            )
+
+        cursor.execute("SELECT team_name, team_id FROM dim_teams")
+        team_map = dict(cursor.fetchall())
+
+        # 5. Ładowanie dim_compounds i pobranie mapy nazwa -> compound_id
         for compound in transformed_data["compounds"]:
             cursor.execute(
                 "INSERT IGNORE INTO dim_compounds (compound_name) VALUES (%s)",
@@ -83,16 +91,17 @@ def load_warehouse_data(transformed_data: dict):
         cursor.execute("SELECT compound_name, compound_id FROM dim_compounds")
         compound_map = dict(cursor.fetchall())
 
-        # 5. Ładowanie fact_laps (UPSERT)
+        # 6. Ładowanie fact_laps (UPSERT)
         laps_df = transformed_data["laps"]
         insert_lap_sql = """
             INSERT INTO fact_laps (
-                race_id, driver_code, compound_id, lap_number, stint_number,
+                race_id, driver_code, team_id, compound_id, lap_number, stint_number,
                 tyre_life, lap_time_ms, sector1_ms, sector2_ms, sector3_ms,
-                speed_trap_kmh, track_status, is_valid_pace_lap
+                speed_trap_kmh, track_status, is_deleted, is_valid_pace_lap
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
+                team_id = VALUES(team_id),
                 compound_id = VALUES(compound_id),
                 stint_number = VALUES(stint_number),
                 tyre_life = VALUES(tyre_life),
@@ -102,6 +111,7 @@ def load_warehouse_data(transformed_data: dict):
                 sector3_ms = VALUES(sector3_ms),
                 speed_trap_kmh = VALUES(speed_trap_kmh),
                 track_status = VALUES(track_status),
+                is_deleted = VALUES(is_deleted),
                 is_valid_pace_lap = VALUES(is_valid_pace_lap)
         """
 
@@ -109,11 +119,14 @@ def load_warehouse_data(transformed_data: dict):
         for _, row in laps_df.iterrows():
             c_name = clean_val(row["compound_name"])
             compound_id = compound_map.get(c_name) if c_name else None
+            t_name = clean_val(row["team_name"])
+            team_id = team_map.get(t_name) if t_name else None
 
             records.append(
                 (
                     int(row["race_id"]),
                     str(row["driver_code"]),
+                    team_id,
                     compound_id,
                     int(row["lap_number"]),
                     int(row["stint_number"]) if pd.notna(row["stint_number"]) else None,
@@ -126,13 +139,14 @@ def load_warehouse_data(transformed_data: dict):
                     if pd.notna(row["speed_trap_kmh"])
                     else None,
                     clean_val(row["track_status"]),
+                    bool(row["is_deleted"]),
                     bool(row["is_valid_pace_lap"]),
                 )
             )
 
         cursor.executemany(insert_lap_sql, records)
 
-        # 6. Aktualizacja logu na SUCCESS
+        # 7. Aktualizacja logu na SUCCESS
         cursor.execute(
             """
             UPDATE etl_runs
@@ -144,14 +158,18 @@ def load_warehouse_data(transformed_data: dict):
         conn.commit()
         print(f"[LOAD] Pomyślnie załadowano {len(records)} okrążeń do hurtowni MySQL!")
 
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        cursor.execute(
-            "UPDATE etl_runs SET finished_at = %s, status = 'FAILED' WHERE run_id = %s",
-            (datetime.now(), run_id),
-        )
-        conn.commit()
-        raise e
+        try:
+            cursor.execute(
+                "UPDATE etl_runs SET finished_at = %s, status = 'FAILED' WHERE run_id = %s",
+                (datetime.now(), run_id),
+            )
+            conn.commit()
+        except mysql.connector.Error as log_err:
+            # Nie przykrywamy pierwotnego błędu, jeśli padło samo połączenie
+            print(f"[LOAD] Nie udało się zapisać statusu FAILED w etl_runs: {log_err}")
+        raise
     finally:
         cursor.close()
         conn.close()

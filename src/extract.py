@@ -1,6 +1,8 @@
 import os
 import fastf1
-import pandas as pd
+from dotenv import load_dotenv
+
+load_dotenv()  # F1_USERNAME / F1_PASSWORD dla FastF1 (opcjonalnie)
 
 CACHE_DIR = "cache"
 
@@ -11,7 +13,8 @@ def fetch_race_session(year: int, round_number: int) -> fastf1.core.Session:
 
     print(f"[EXTRACT] Pobieranie danych: Sezon {year}, Runda {round_number}... ")
     session = fastf1.get_session(year, round_number, "R")
-    session.load(telemetry=False, weather=False, messages=False)
+    # messages=True: komunikaty Race Control są potrzebne do kolumny `Deleted` (track limits)
+    session.load(telemetry=False, weather=False, messages=True)
     print(
         f"[EXTRACT] Pobrano sesje: {session.event['EventName']} ({len(session.laps)} okrazen)"
     )
