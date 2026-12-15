@@ -15,7 +15,8 @@ def fetch_race_session(year: int, round_number: int) -> fastf1.core.Session:
     print(f"[EXTRACT] Pobieranie danych: Sezon {year}, Runda {round_number}... ")
     session = fastf1.get_session(year, round_number, "R")
     # messages=True: komunikaty Race Control są potrzebne do kolumny `Deleted` (track limits)
-    session.load(telemetry=False, weather=False, messages=True)
+    # weather=True: temperatura, opady i wiatr mniej więcej co minutę (fact_weather)
+    session.load(telemetry=False, weather=True, messages=True)
     print(
         f"[EXTRACT] Pobrano sesje: {session.event['EventName']} ({len(session.laps)} okrazen)"
     )

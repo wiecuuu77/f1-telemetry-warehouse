@@ -34,6 +34,47 @@ def compute_valid_pace_flag(laps: pd.DataFrame) -> pd.Series:
     )
 
 
+WEATHER_COLUMNS = {
+    "AirTemp": "air_temp_c",
+    "TrackTemp": "track_temp_c",
+    "Humidity": "humidity_pct",
+    "Pressure": "pressure_mbar",
+    "WindSpeed": "wind_speed_ms",
+    "WindDirection": "wind_direction_deg",
+}
+
+
+def transform_weather(weather: pd.DataFrame | None, race_id: int) -> pd.DataFrame:
+    """Próbki pogody sesji pod fact_weather; brak danych daje pustą tabelę.
+
+    Czas próbki to czas sesji w ms, ten sam zegar co lap_end_session_ms.
+    """
+    columns = ["race_id", "session_time_ms", *WEATHER_COLUMNS.values(), "is_raining"]
+    if weather is None or weather.empty:
+        return pd.DataFrame(columns=columns)
+
+    weather = weather[weather["Time"].notna()]
+    df = pd.DataFrame(index=weather.index)
+    df["race_id"] = race_id
+    df["session_time_ms"] = timedelta_to_ms(weather["Time"])
+    for source, target in WEATHER_COLUMNS.items():
+        df[target] = weather[source] if source in weather.columns else None
+    df["is_raining"] = _bool_column(weather, "Rainfall")
+
+    # Ta sama milisekunda dwa razy złamałaby klucz główny (race_id, session_time_ms)
+    df = df.drop_duplicates(subset="session_time_ms", keep="last")
+    df = df[columns].astype(object).where(pd.notna(df[columns]), None)
+    return df.reset_index(drop=True)
+
+
+def _session_weather(session) -> pd.DataFrame | None:
+    """weather_data sesji albo None, jeśli FastF1 nie ma pogody dla tej sesji."""
+    try:
+        return session.weather_data
+    except Exception:  # FastF1 rzuca DataNotLoadedError, gdy pogoda nie została pobrana
+        return None
+
+
 def transform_session_data(session: fastf1.core.Session, race_id: int) -> dict:
     """Czyści dane sesji i zwraca gotowe słowniki/DataFrame'y pod tabele wymiarów i faktów."""
     laps = session.laps.copy()
@@ -103,6 +144,7 @@ def transform_session_data(session: fastf1.core.Session, race_id: int) -> dict:
         "teams": teams,
         "compounds": compounds,
         "laps": fact_df,
+        "weather": transform_weather(_session_weather(session), race_id),
     }
 
 

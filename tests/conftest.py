@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from tests.factories import NaT, make_laps, td
+from tests.factories import NaT, make_laps, make_weather, td
 
 
 @pytest.fixture
@@ -55,4 +55,11 @@ def fake_session():
     results = pd.DataFrame(
         {"Abbreviation": ["VER", "BEA"], "FullName": ["Max Verstappen", "Oliver Bearman"]}
     )
-    return SimpleNamespace(laps=laps, event=event, results=results)
+    weather = make_weather(
+        [
+            {"Time": td(14.093)},
+            {"Time": td(74.084), "Rainfall": True, "TrackTemp": 25.0},
+            {"Time": td(134.0), "TrackTemp": None},
+        ]
+    )
+    return SimpleNamespace(laps=laps, event=event, results=results, weather_data=weather)

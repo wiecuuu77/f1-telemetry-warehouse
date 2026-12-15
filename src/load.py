@@ -36,6 +36,31 @@ def clean_val(val):
     return None if pd.isna(val) else val
 
 
+def _opt(val, cast):
+    """Rzutuje wartość albo zwraca None dla braków."""
+    return None if pd.isna(val) else cast(val)
+
+
+def weather_rows(weather: pd.DataFrame | None) -> list[tuple]:
+    """Krotki pod INSERT do fact_weather, w kolejności kolumn zapytania."""
+    if weather is None or weather.empty:
+        return []
+    return [
+        (
+            int(row["race_id"]),
+            int(row["session_time_ms"]),
+            _opt(row["air_temp_c"], float),
+            _opt(row["track_temp_c"], float),
+            _opt(row["humidity_pct"], float),
+            _opt(row["pressure_mbar"], float),
+            _opt(row["wind_speed_ms"], float),
+            _opt(row["wind_direction_deg"], int),
+            bool(row["is_raining"]),
+        )
+        for _, row in weather.iterrows()
+    ]
+
+
 def load_warehouse_data(transformed_data: dict):
     """Ładuje wymiary oraz tabelę faktów do MySQL z użyciem idempotentnego UPSERT."""
     conn = get_db_connection()
@@ -169,7 +194,29 @@ def load_warehouse_data(transformed_data: dict):
 
         cursor.executemany(insert_lap_sql, records)
 
-        # 7. Aktualizacja logu na SUCCESS
+        # 7. Ładowanie fact_weather (UPSERT po race_id + czasie sesji)
+        weather_records = weather_rows(transformed_data.get("weather"))
+        if weather_records:
+            cursor.executemany(
+                """
+                INSERT INTO fact_weather (
+                    race_id, session_time_ms, air_temp_c, track_temp_c, humidity_pct,
+                    pressure_mbar, wind_speed_ms, wind_direction_deg, is_raining
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    air_temp_c = VALUES(air_temp_c),
+                    track_temp_c = VALUES(track_temp_c),
+                    humidity_pct = VALUES(humidity_pct),
+                    pressure_mbar = VALUES(pressure_mbar),
+                    wind_speed_ms = VALUES(wind_speed_ms),
+                    wind_direction_deg = VALUES(wind_direction_deg),
+                    is_raining = VALUES(is_raining)
+                """,
+                weather_records,
+            )
+
+        # 8. Aktualizacja logu na SUCCESS
         cursor.execute(
             """
             UPDATE etl_runs
@@ -179,7 +226,10 @@ def load_warehouse_data(transformed_data: dict):
             (datetime.now(), len(records), run_id),
         )
         conn.commit()
-        print(f"[LOAD] Pomyślnie załadowano {len(records)} okrążeń do hurtowni MySQL!")
+        print(
+            f"[LOAD] Pomyślnie załadowano {len(records)} okrążeń "
+            f"i {len(weather_records)} próbek pogody do hurtowni MySQL!"
+        )
 
     except Exception:
         conn.rollback()

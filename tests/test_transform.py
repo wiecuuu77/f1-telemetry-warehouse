@@ -5,8 +5,9 @@ from src.transform import (
     compute_valid_pace_flag,
     timedelta_to_ms,
     transform_session_data,
+    transform_weather,
 )
-from tests.factories import make_laps, td
+from tests.factories import make_laps, make_weather, td
 
 # --- timedelta_to_ms -------------------------------------------------------
 
@@ -125,3 +126,48 @@ def test_fact_laps_position_session_time_and_pit_flags(fake_session):
     assert laps["position"].tolist() == [1, 1, 1, 1, 1]
     assert laps["is_pit_in_lap"].tolist() == [False, False, True, False, False]
     assert laps["is_pit_out_lap"].tolist() == [False] * 5
+
+
+# --- pogoda ----------------------------------------------------------------
+
+
+def test_weather_columns_and_session_time(fake_session):
+    weather = transform_session_data(fake_session, race_id=202402)["weather"]
+
+    assert list(weather.columns) == [
+        "race_id", "session_time_ms", "air_temp_c", "track_temp_c", "humidity_pct",
+        "pressure_mbar", "wind_speed_ms", "wind_direction_deg", "is_raining",
+    ]
+    assert weather["session_time_ms"].tolist() == [14093, 74084, 134000]
+    assert weather["is_raining"].tolist() == [False, True, False]
+    assert (weather["race_id"] == 202402).all()
+
+
+def test_weather_missing_values_are_none(fake_session):
+    weather = transform_session_data(fake_session, race_id=202402)["weather"]
+    assert weather.loc[2, "track_temp_c"] is None
+
+
+def test_weather_drops_duplicate_timestamps_and_missing_times():
+    weather = transform_weather(
+        make_weather(
+            [
+                {"Time": td(60), "TrackTemp": 30.0},
+                {"Time": td(60), "TrackTemp": 31.0},
+                {"Time": td(None)},
+            ]
+        ),
+        race_id=202401,
+    )
+    assert weather["session_time_ms"].tolist() == [60000]
+    assert weather.loc[0, "track_temp_c"] == 31.0
+
+
+@pytest.mark.parametrize("weather", [None, pd.DataFrame()])
+def test_no_weather_gives_empty_table(weather):
+    assert transform_weather(weather, race_id=202401).empty
+
+
+def test_session_without_weather_attribute(fake_session):
+    del fake_session.weather_data
+    assert transform_session_data(fake_session, race_id=202402)["weather"].empty
