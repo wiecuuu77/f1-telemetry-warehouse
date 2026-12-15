@@ -9,6 +9,21 @@ def td(seconds):
     return pd.Timedelta(seconds=seconds) if seconds is not None else NaT
 
 
+def make_weather(rows):
+    """Próbki pogody w formacie FastF1 (session.weather_data)."""
+    base = {
+        "Time": td(60),
+        "AirTemp": 18.9,
+        "Humidity": 46.0,
+        "Pressure": 1017.1,
+        "Rainfall": False,
+        "TrackTemp": 26.5,
+        "WindDirection": 162,
+        "WindSpeed": 0.9,
+    }
+    return pd.DataFrame([{**base, **row} for row in rows])
+
+
 def make_laps(rows):
     """Buduje DataFrame okrążeń w formacie FastF1 z listy słowników.
 

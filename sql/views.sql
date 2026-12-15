@@ -64,6 +64,8 @@ stints AS (
         MIN(f.tyre_life) AS tyre_life_start,
         MAX(f.tyre_life) AS tyre_life_end,
         AVG(f.lap_time_ms) AS avg_lap_time_ms,
+        MIN(f.lap_end_session_ms) AS stint_start_ms,
+        MAX(f.lap_end_session_ms) AS stint_end_ms,
         (COUNT(*) * SUM(f.tyre_life * f.lap_time_ms) - SUM(f.tyre_life) * SUM(f.lap_time_ms))
         / NULLIF(COUNT(*) * SUM(f.tyre_life * f.tyre_life) - SUM(f.tyre_life) * SUM(f.tyre_life), 0)
           AS raw_slope_ms
@@ -85,6 +87,8 @@ SELECT
     s.tyre_life_start,
     s.tyre_life_end,
     ROUND(s.avg_lap_time_ms / 1000, 3) AS avg_lap_time_sec,
+    s.stint_start_ms,
+    s.stint_end_ms,
     ROUND(s.raw_slope_ms, 1) AS deg_raw_ms_per_lap,
     ROUND(rf.fuel_effect_ms_per_lap, 1) AS fuel_effect_ms_per_lap,
     ROUND(s.raw_slope_ms + rf.fuel_effect_ms_per_lap, 1) AS deg_ms_per_lap
@@ -93,6 +97,54 @@ JOIN race_fuel rf ON s.race_id = rf.race_id
 JOIN dim_races r ON s.race_id = r.race_id
 LEFT JOIN dim_teams t ON s.team_id = t.team_id
 LEFT JOIN dim_compounds c ON s.compound_id = c.compound_id;
+
+
+-- Warunki w trakcie wyścigu: pogoda z fact_weather w oknie od końca 1. okrążenia
+-- do końca ostatniego okrążenia oraz udział okrążeń na oponach deszczowych.
+-- is_wet_race: padało w co najmniej 5% próbek albo co najmniej 5% okrążeń
+-- przejechano na INTERMEDIATE / WET. Takie wyścigi zaburzają degradację opon.
+CREATE OR REPLACE VIEW v_race_conditions AS
+WITH race_window AS (
+    SELECT
+        f.race_id,
+        MIN(f.lap_end_session_ms) AS start_ms,
+        MAX(f.lap_end_session_ms) AS end_ms,
+        AVG(c.compound_name IN ('INTERMEDIATE', 'WET')) AS wet_tyre_share
+    FROM fact_laps f
+    LEFT JOIN dim_compounds c ON f.compound_id = c.compound_id
+    GROUP BY f.race_id
+),
+race_weather AS (
+    SELECT
+        w.race_id,
+        COUNT(*) AS weather_samples,
+        AVG(w.air_temp_c) AS avg_air_temp_c,
+        AVG(w.track_temp_c) AS avg_track_temp_c,
+        MIN(w.track_temp_c) AS min_track_temp_c,
+        MAX(w.track_temp_c) AS max_track_temp_c,
+        AVG(w.is_raining) AS rain_share
+    FROM fact_weather w
+    JOIN race_window rw
+      ON w.race_id = rw.race_id
+     AND w.session_time_ms BETWEEN rw.start_ms AND rw.end_ms
+    GROUP BY w.race_id
+)
+SELECT
+    r.race_id,
+    r.season,
+    r.round_number,
+    r.grand_prix_name,
+    rw2.weather_samples,
+    ROUND(rw2.avg_air_temp_c, 1) AS avg_air_temp_c,
+    ROUND(rw2.avg_track_temp_c, 1) AS avg_track_temp_c,
+    rw2.min_track_temp_c,
+    rw2.max_track_temp_c,
+    ROUND(100 * rw2.rain_share, 1) AS rain_samples_pct,
+    ROUND(100 * rw.wet_tyre_share, 1) AS wet_tyre_laps_pct,
+    (COALESCE(rw2.rain_share, 0) >= 0.05 OR rw.wet_tyre_share >= 0.05) AS is_wet_race
+FROM dim_races r
+JOIN race_window rw ON r.race_id = rw.race_id
+LEFT JOIN race_weather rw2 ON r.race_id = rw2.race_id;
 
 
 -- Strata do lidera na końcu każdego okrążenia (różnica czasu sesji).

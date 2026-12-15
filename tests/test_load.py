@@ -11,7 +11,7 @@ class FakeCursor:
 
     def __init__(self, fail_on=None):
         self.queries = []
-        self.lap_records = None
+        self.lap_records = self.weather_records = None
         self.teams, self.compounds = {}, {}
         self.lastrowid = 7
         self.fail_on = fail_on
@@ -34,7 +34,10 @@ class FakeCursor:
 
     def executemany(self, sql, records):
         self.queries.append((sql, None))
-        self.lap_sql, self.lap_records = sql, records
+        if "INTO fact_laps" in sql:
+            self.lap_sql, self.lap_records = sql, records
+        if "INTO fact_weather" in sql:
+            self.weather_sql, self.weather_records = sql, records
 
     def close(self):
         pass
@@ -111,3 +114,26 @@ def test_failed_load_rolls_back_marks_failed_and_reraises(fake_session, fake_db)
     assert conn.rollbacks == 1
     updates = conn.cursor().etl_status_updates()
     assert len(updates) == 1 and "FAILED" in updates[0]
+
+
+def test_weather_records_match_insert_placeholders(fake_session, fake_db):
+    conn = fake_db()
+    load.load_warehouse_data(transform_session_data(fake_session, race_id=202402))
+
+    cursor = conn.cursor()
+    assert len(cursor.weather_records) == 3
+    assert all(len(r) == cursor.weather_sql.count("%s") for r in cursor.weather_records)
+    first = cursor.weather_records[0]
+    assert first[:2] == (202402, 14093)
+    assert first[-1] is False
+    assert cursor.weather_records[2][3] is None  # brak temperatury toru
+
+
+def test_session_without_weather_loads_laps_only(fake_session, fake_db):
+    del fake_session.weather_data
+    conn = fake_db()
+    load.load_warehouse_data(transform_session_data(fake_session, race_id=202402))
+
+    cursor = conn.cursor()
+    assert cursor.weather_records is None
+    assert len(cursor.lap_records) == 5

@@ -175,13 +175,13 @@ plt.show()
 # 3. Medium degradation by track
 cells.append(md("""## 3. Where tyres degraded fastest
 
-Average fuel-corrected degradation of the medium compound in each race, from at least 5 stints; one compound so that tracks can be compared. The few values still below zero (Qatar, Monaco) are races where something other than fuel made laps faster during a stint, such as track evolution or drivers managing pace. Canada is left out: the race started on a wet track that then dried, so lap times fell regardless of the tyres."""))
+Average fuel-corrected degradation of the medium compound in each race, from at least 5 stints; one compound so that tracks can be compared. The few values still below zero (Qatar, Monaco) are races where something other than fuel made laps faster during a stint, such as track evolution or drivers managing pace. Wet races (`is_wet_race` in `v_race_conditions`: Canada, Britain, São Paulo) are left out: on a drying track lap times fall regardless of the tyres."""))
 cells.append(code('''deg = analysis("01_tyre_degradation_by_track.sql")
 medium = (
     deg[
         (deg["compound_name"] == "MEDIUM")
         & (deg["stints"] >= 5)
-        & (deg["grand_prix_name"] != "Canadian Grand Prix")
+        & (deg["is_wet_race"] == 0)
     ]
     .assign(avg_deg_ms_per_lap=lambda d: d["avg_deg_ms_per_lap"].astype(float))
     .sort_values("avg_deg_ms_per_lap")
@@ -197,7 +197,7 @@ for label, value in zip(labels, medium["avg_deg_ms_per_lap"]):
 ax.grid(axis="y", visible=False)
 ax.set_xlabel("Degradation (ms per lap of tyre age)")
 ax.set_title("Medium compound: tyres wore fastest in Las Vegas and China")
-subtitle(ax, "Average over stints in the race, fuel-corrected; Canada excluded (wet race)")
+subtitle(ax, "Average over stints in the race, fuel-corrected; wet races excluded")
 save(fig, "degradation_by_track")
 plt.show()
 '''))
@@ -205,7 +205,7 @@ plt.show()
 # 4. Team tyre management
 cells.append(md("""## 4. Who managed tyres best
 
-Degradation of each stint compared with the field average in the same race on the same compound (this removes the track effect), averaged per team. Left of zero means tyres wore more slowly than for rivals. The fuel correction is constant within a race, so it does not change this ranking."""))
+Degradation of each stint compared with the field average in the same race on the same compound (this removes the track effect), averaged per team, dry races only. Left of zero means tyres wore more slowly than for rivals. The fuel correction is constant within a race, so it does not change this ranking."""))
 cells.append(code('''teams = analysis("02_tyre_management_by_team.sql").assign(
     value=lambda d: d["avg_deg_vs_field_ms_per_lap"].astype(float)
 ).sort_values("value", ascending=False)
@@ -220,7 +220,7 @@ for name, value in zip(teams["team_name"], teams["value"]):
 ax.set_xlim(teams["value"].min() - 2.5, teams["value"].max() + 2)
 ax.grid(axis="y", visible=False)
 ax.set_xlabel("Degradation vs field (ms per lap of tyre age)")
-ax.set_title("Ferrari were the gentlest on their tyres, Alpine the hardest")
+ax.set_title("RB were the gentlest on their tyres, Alpine the hardest")
 subtitle(ax, "Blue: slower wear than the field average, red: faster. Differences of a few ms are small.")
 save(fig, "tyre_management_by_team")
 plt.show()
@@ -272,6 +272,36 @@ save(fig, "winning_margins")
 plt.show()
 
 margins[["round_number", "grand_prix_name", "winner", "margin_to_p2_s", "laps_led", "race_laps"]]
+'''))
+
+# 7. Track temperature vs degradation
+cells.append(md("""## 7. Does track temperature explain degradation?
+
+Each point is one dry race: average track temperature during the race (`fact_weather`, about one sample per minute) against fuel-corrected medium-compound degradation. If heat drove tyre wear, the points would rise to the right. They do not: the coldest race, Las Vegas, had the highest degradation, which fits graining on a cold track. `07_track_temperature_vs_degradation.sql` checks the same within each race (stints at different temperatures on the same track) and finds no consistent effect either. The track layout and surface matter more than the temperature."""))
+cells.append(code('''medium_dry = deg[
+    (deg["compound_name"] == "MEDIUM") & (deg["stints"] >= 5) & (deg["is_wet_race"] == 0)
+].assign(
+    temp=lambda d: d["avg_track_temp_c"].astype(float),
+    value=lambda d: d["avg_deg_ms_per_lap"].astype(float),
+    label=lambda d: d["grand_prix_name"].str.replace(" Grand Prix", ""),
+)
+r = np.corrcoef(medium_dry["temp"], medium_dry["value"])[0, 1]
+
+fig, ax = plt.subplots(figsize=(10, 5.5))
+ax.scatter(medium_dry["temp"], medium_dry["value"], s=60, color=SERIES[0],
+           edgecolors=SURFACE, linewidths=2, zorder=2)
+ax.axhline(0, color=AXIS, linewidth=0.8)
+for _, row in medium_dry.iterrows():
+    ax.annotate(row["label"], (row["temp"], row["value"]), xytext=(6, 4),
+                textcoords="offset points", color=INK_2, fontsize=8)
+ax.set_xlabel("Average track temperature during the race (°C)")
+ax.set_ylabel("Degradation (ms per lap of tyre age)")
+ax.set_title("Hotter tracks did not mean faster tyre wear")
+subtitle(ax, f"Medium compound, dry races, fuel-corrected; correlation r = {r:.2f}")
+save(fig, "track_temp_vs_degradation")
+plt.show()
+
+analysis("07_track_temperature_vs_degradation.sql")
 '''))
 
 nb = nbf.v4.new_notebook(cells=cells, metadata={
