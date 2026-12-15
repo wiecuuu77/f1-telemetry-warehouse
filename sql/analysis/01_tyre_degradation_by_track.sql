@@ -1,6 +1,6 @@
 -- Na których torach opony zużywają się najszybciej?
 -- Średnia degradacja (ms na okrążenie opony) dla każdego wyścigu i mieszanki,
--- z co najmniej 3 stintów. Nie uwzględnia spalania paliwa (patrz v_stint_degradation).
+-- z co najmniej 3 stintów. Wartości są skorygowane o spalanie paliwa (patrz v_stint_degradation).
 SELECT
     round_number,
     grand_prix_name,

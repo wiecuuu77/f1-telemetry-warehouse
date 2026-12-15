@@ -12,8 +12,6 @@ A data warehouse for Formula 1 race strategy. A Python ETL pipeline pulls lap-by
 
 ![Imola 2024: gap to the winner lap by lap](docs/images/gap_to_winner_imola.png)
 
-> Chart titles and labels are in Polish; each one is described in English below.
-
 ---
 
 ## Contents
@@ -35,7 +33,7 @@ A data warehouse for Formula 1 race strategy. A Python ETL pipeline pulls lap-by
 
 | Question | Answer (2024 season) |
 |---|---|
-| Where did tyres degrade fastest? | Las Vegas (113 ms per lap of tyre age) and China (96), medium compound |
+| Where did tyres degrade fastest? | Las Vegas (179 ms per lap of tyre age, fuel-corrected) and China (154), medium compound |
 | Which team was kindest to its tyres? | Ferrari: −11.7 ms/lap relative to the field. Weakest: Alpine, +8.0 |
 | Does the undercut work? | In 43% of green-flag duels, gaining the attacker 2.6 s on average |
 | How close was the season? | 7 different winners; half of the races were won by less than 7 s |
@@ -194,7 +192,7 @@ python main.py --year 2024 --round all --force
 
 | View | What it computes |
 |---|---|
-| `v_stint_degradation` | Tyre degradation per stint: slope of a linear regression of lap time on tyre age, computed in plain SQL from sums |
+| `v_stint_degradation` | Tyre degradation per stint: slope of a linear regression of lap time on tyre age, computed in plain SQL from sums, plus a per-race fuel correction |
 | `v_gap_to_leader` | Gap to the leader at the end of every lap (session-time difference) |
 | `v_pit_stops` | Pit stops with position and time before the stop, and the compound change |
 | `v_undercuts` | Undercut duels: gap before and after, time gained, success |
@@ -220,9 +218,15 @@ For each stint (at least 8 clean laps) the slope of a regression line of lap tim
 
 The result is how many milliseconds slower each additional lap on that tyre is. MySQL has no regression function, so the formula is written directly over aggregates.
 
+**Fuel correction.** During a stint the car burns fuel and gets lighter, which makes it faster and hides part of the tyre wear. Within a stint the lap number and the tyre age both grow by 1 each lap, so the two effects cannot be separated by regression. The view adds a fixed per-race fuel effect to the slope instead: about 110 kg of fuel spread over the race distance, at ~30 ms per kg.
+
+`deg_ms_per_lap = deg_raw_ms_per_lap + 110 / race_laps × 30`
+
+That is ~42 ms per lap in Monaco (78 laps) and ~75 ms in Spa (44 laps). Both the raw slope and the fuel effect are kept as separate columns.
+
 ![Degradation for a single stint](docs/images/stint_degradation_example.png)
 
-<sub>Verstappen's second stint (hard tyre) in Bahrain 2024: +61 ms per lap of tyre age.</sub>
+<sub>Verstappen's second stint (hard tyre) in Bahrain 2024: +61 ms per lap of tyre age measured, +119 ms after the fuel correction.</sub>
 </details>
 
 ---
@@ -233,6 +237,7 @@ The result is how many milliseconds slower each additional lap on that tyre is. 
 - **Team stored per lap, not per driver.** Drivers change teams, sometimes mid-season. In 2024 Bearman drove for Ferrari (round 2) and Haas (rounds 17 and 21), and the warehouse records both correctly.
 - **Clean pace flag** (`is_valid_pace_lap`) excludes lap 1, pit in and out laps, laps under SC, VSC or yellow flags, laps without a time and laps deleted for track limits.
 - **Outlier laps in degradation.** A single very slow lap could flip the slope of a whole stint (e.g. −3960 ms/lap). Laps more than 5% slower than the stint's best lap are dropped. This fix changed the team ranking (McLaren had been top with −27).
+- **Fuel-corrected degradation.** Without the correction 26 of 57 race/compound averages were negative ("tyres getting faster"). After it 9 are left: wet or drying races (Canada, São Paulo), Qatar, Monaco and a −2 in Baku. The team ranking does not change, because it compares stints within the same race.
 - **Undercut definition.** Only real duels count: the defender is at most 5 s ahead and pits 1–5 laps after the attacker. Gains above 30 s (a rival's slow stop or failure) are dropped as anomalies.
 - **`None` instead of `NaN`.** All missing values become `None` before being written to MySQL. The tests caught that, under pandas 3, the time conversion returned `float` and `NaN` instead of `int` and `None`.
 
@@ -271,20 +276,21 @@ pytest
 │   ├── views.sql                 # analytics views
 │   └── analysis/                 # queries 01–06
 ├── notebooks/
-│   └── season_2024_analysis.ipynb
+│   ├── season_2024_analysis.ipynb
+│   └── build_notebook.py         # generates the notebook
 ├── docs/images/                  # charts saved by the notebook
 ├── tests/                        # pytest: transform, load, CLI, SQL
 ├── docker-compose.yml            # MySQL 8.0 (port 3307)
 └── .github/workflows/ci.yml      # lint + tests
 ```
 
-Code comments, CLI messages and the notebook are in Polish.
+Code comments and CLI messages are in Polish; the notebook and charts are in English.
 
 ---
 
 ## Limitations
 
-- **Degradation is not fuel-corrected.** A car burns about 1.5 kg of fuel per lap and gets faster, so true tyre wear is higher than the result. On a few tracks (Qatar, Baku, Monaco) this gives negative values.
+- **The fuel correction is an estimate.** It assumes the same starting fuel and the same lap-time cost per kg for every car and track. Real values differ between cars and circuits, so the absolute numbers are approximate; comparisons within a race are not affected.
 - **No weather data.** Wet or drying races (e.g. Canada) distort degradation. Canada is excluded from the chart by hand.
 - **On-track results, not official ones.** Post-race penalties and disqualifications are not applied: Belgium 2024 shows Russell as the winner instead of Hamilton.
 - **Small undercut samples.** 6 to 16 attempts per team, so differences between teams are indicative only.
@@ -296,12 +302,11 @@ Code comments, CLI messages and the notebook are in Polish.
 
 What I would still do here, most valuable first:
 
-1. **Fuel-correct the degradation.** Add a second regressor, the lap number (fuel burn), or a fixed correction of about 30–60 ms per lap. Degradation would then be comparable across tracks and the negative values would disappear. This is the biggest improvement to the analysis itself.
-2. **Weather in the warehouse.** Load FastF1 weather data (`weather=True`: track temperature, rainfall) into a `fact_weather` table and flag wet races instead of excluding them by hand. Then check whether track temperature explains differences in degradation.
-3. **The 2025 season and season-to-season comparison.** `--round all --year 2025` already works. Interesting questions: how Hamilton at Ferrari compares with Leclerc, and whether the tyre-management ranking is stable between seasons.
-4. **Official results.** Add `fact_results` from `session.results` (final position, status, points, penalties) so winner and points analyses match the official classification.
-5. **Orchestration and scheduling.** Run the pipeline automatically after every race, e.g. a scheduled GitHub Actions workflow, Airflow or Dagster. Replace `print` with `logging` and alert on FAILED runs in `etl_runs`.
-6. **SQL tests against a real database.** A MySQL service container in CI that loads the schema and a small dataset and checks the views, e.g. that `v_undercuts` finds a known undercut. Today the views are only checked by hand.
-7. **A data model built for scale.** Partition `fact_laps` by season, add an optional telemetry table (speed, throttle, brake every few dozen ms), and consider DuckDB / Parquet for analysis with MySQL only for writes.
-8. **An interactive dashboard.** Streamlit or Evidence on top of the SQL views: pick a race and driver, gap to the leader with hover tooltips, strategy comparison.
-9. **Housekeeping.** Replace the deprecated `fastf1.Cache.enable_cache` with the new API, split direct dependencies out of the full `pip freeze`, and pin versions in `pyproject.toml`.
+1. **Weather in the warehouse.** Load FastF1 weather data (`weather=True`: track temperature, rainfall) into a `fact_weather` table and flag wet races instead of excluding them by hand. Then check whether track temperature explains differences in degradation.
+2. **The 2025 season and season-to-season comparison.** `--round all --year 2025` already works. Interesting questions: how Hamilton at Ferrari compares with Leclerc, and whether the tyre-management ranking is stable between seasons.
+3. **Official results.** Add `fact_results` from `session.results` (final position, status, points, penalties) so winner and points analyses match the official classification.
+4. **Orchestration and scheduling.** Run the pipeline automatically after every race, e.g. a scheduled GitHub Actions workflow, Airflow or Dagster. Replace `print` with `logging` and alert on FAILED runs in `etl_runs`.
+5. **SQL tests against a real database.** A MySQL service container in CI that loads the schema and a small dataset and checks the views, e.g. that `v_undercuts` finds a known undercut. Today the views are only checked by hand.
+6. **A data model built for scale.** Partition `fact_laps` by season, add an optional telemetry table (speed, throttle, brake every few dozen ms), and consider DuckDB / Parquet for analysis with MySQL only for writes.
+7. **An interactive dashboard.** Streamlit or Evidence on top of the SQL views: pick a race and driver, gap to the leader with hover tooltips, strategy comparison.
+8. **Housekeeping.** Replace the deprecated `fastf1.Cache.enable_cache` with the new API, split direct dependencies out of the full `pip freeze`, and pin versions in `pyproject.toml`.
