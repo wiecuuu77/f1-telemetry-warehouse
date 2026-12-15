@@ -101,8 +101,9 @@ LEFT JOIN dim_compounds c ON s.compound_id = c.compound_id;
 
 -- Warunki w trakcie wyścigu: pogoda z fact_weather w oknie od końca 1. okrążenia
 -- do końca ostatniego okrążenia oraz udział okrążeń na oponach deszczowych.
--- is_wet_race: padało w co najmniej 5% próbek albo co najmniej 5% okrążeń
--- przejechano na INTERMEDIATE / WET. Takie wyścigi zaburzają degradację opon.
+-- is_wet_race: co najmniej 5% okrążeń przejechano na INTERMEDIATE / WET albo padało
+-- w co najmniej 10% próbek. Sam krótki deszcz bez zmiany opon (Miami 2025: 5,6% próbek)
+-- nie wystarcza. Takie wyścigi zaburzają degradację opon.
 CREATE OR REPLACE VIEW v_race_conditions AS
 WITH race_window AS (
     SELECT
@@ -141,7 +142,7 @@ SELECT
     rw2.max_track_temp_c,
     ROUND(100 * rw2.rain_share, 1) AS rain_samples_pct,
     ROUND(100 * rw.wet_tyre_share, 1) AS wet_tyre_laps_pct,
-    (COALESCE(rw2.rain_share, 0) >= 0.05 OR rw.wet_tyre_share >= 0.05) AS is_wet_race
+    (rw.wet_tyre_share >= 0.05 OR COALESCE(rw2.rain_share, 0) >= 0.10) AS is_wet_race
 FROM dim_races r
 JOIN race_window rw ON r.race_id = rw.race_id
 LEFT JOIN race_weather rw2 ON r.race_id = rw2.race_id;

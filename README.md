@@ -6,9 +6,9 @@
 
 🇵🇱 [Wersja polska](README.pl.md)
 
-A data warehouse for Formula 1 race strategy. A Python ETL pipeline pulls lap-by-lap data from the [FastF1](https://github.com/theOehrly/Fast-F1) library, cleans it and loads it into a star schema in MySQL (Docker). An SQL analytics layer on top answers strategy questions: how fast tyres degrade, which team manages them best, whether the undercut pays off, and how the gap to the winner evolved during a race.
+A data warehouse for Formula 1 race strategy. A Python ETL pipeline pulls lap-by-lap data from the [FastF1](https://github.com/theOehrly/Fast-F1) library, cleans it and loads it into a star schema in MySQL (Docker). An SQL analytics layer on top answers strategy questions: how fast tyres degrade, which team manages them best, whether the undercut pays off, how the gap to the winner evolved during a race, and how the 2025 season compares with 2024.
 
-**The 2024 season in numbers:** 24 races · 26,604 laps · 22,739 clean pace laps · 784 pit stops · 1,026 analysed stints · 115 undercut duels · 3,690 weather samples.
+**Two seasons in the warehouse:** 48 races · 53,295 laps · 45,001 clean pace laps · 1,591 pit stops · 1,979 analysed stints · 7,471 weather samples.
 
 ![Imola 2024: gap to the winner lap by lap](docs/images/gap_to_winner_imola.png)
 
@@ -31,13 +31,24 @@ A data warehouse for Formula 1 race strategy. A Python ETL pipeline pulls lap-by
 
 ## Key results
 
-| Question | Answer (2024 season) |
+**2024 season**
+
+| Question | Answer |
 |---|---|
 | Where did tyres degrade fastest? | Las Vegas (179 ms per lap of tyre age, fuel-corrected) and China (154), medium compound |
 | Which team was kindest to its tyres? | RB: −13.2 ms/lap relative to the field in dry races. Weakest: Alpine, +8.0 |
 | Does track temperature drive tyre wear? | No: the coldest race (Las Vegas, 17 °C) had the highest degradation, and within a race there is no consistent effect |
 | Does the undercut work? | In 43% of green-flag duels, gaining the attacker 2.6 s on average |
 | How close was the season? | 7 different winners; half of the races were won by less than 7 s |
+
+**2025 compared with 2024**
+
+| Question | Answer |
+|---|---|
+| How did Hamilton do in his first Ferrari season? | Leclerc finished ahead in 20 of 24 races and was about 0.28 s per clean lap quicker in race pace |
+| Is tyre management a stable team trait? | Mostly not: McLaren went from mid-field (+0.5) to the top (−9.2). Only the extremes held: Racing Bulls (formerly RB) near the top and Alpine last in both seasons |
+| Did the undercut get easier? | No, harder: it worked in 37% of green-flag duels in 2025 (43% in 2024), gaining 1.9 s on average (2.6 s) |
+| How close was the season? | 4 different winners (Verstappen 8, Norris 7, Piastri 7, Russell 2); median winning margin 5.8 s |
 
 The results match reality, e.g. Verstappen won Bahrain by 22.457 s and Imola by 0.725 s.
 
@@ -52,10 +63,14 @@ The results match reality, e.g. Verstappen won Bahrain by 22.457 s and Imola by 
   </tr>
   <tr>
     <td><img src="docs/images/track_temp_vs_degradation.png" alt="Track temperature against tyre degradation"><br><sub>Track temperature against medium-compound degradation (dry races)</sub></td>
+    <td><img src="docs/images/tyre_management_2024_vs_2025.png" alt="Tyre management by team, 2024 vs 2025"><br><sub>Tyre management by team, 2024 vs 2025</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/teammate_battles_2025.png" alt="Teammate battles in 2025"><br><sub>Teammate battles in 2025: race-pace gap and races finished ahead</sub></td>
   </tr>
 </table>
 
-All charts with commentary: [`notebooks/season_2024_analysis.ipynb`](notebooks/season_2024_analysis.ipynb).
+All charts with commentary: [`notebooks/f1_strategy_analysis.ipynb`](notebooks/f1_strategy_analysis.ipynb).
 
 ---
 
@@ -171,6 +186,7 @@ Loading data:
 ```bash
 python main.py --year 2024 --round 1      # one race
 python main.py --year 2024 --round all    # every race of the season held so far
+python main.py --year 2025 --round all
 ```
 
 `--round all` skips races that already have a successful load in `etl_runs`; `--force` reloads everything. A failure in one race does not stop the others, and a summary is printed at the end. The first download of a season takes 10–20 minutes; later runs use the cache.
@@ -182,7 +198,7 @@ Analyses and the notebook:
 ```bash
 python query.py sql/analysis/02_tyre_management_by_team.sql
 python query.py sql/analysis/05_race_gap_to_leader.sql --race 202407
-pip install -r requirements-dev.txt && jupyter notebook notebooks/season_2024_analysis.ipynb
+pip install -r requirements-dev.txt && jupyter notebook notebooks/f1_strategy_analysis.ipynb
 ```
 
 <details>
@@ -226,6 +242,9 @@ python main.py --year 2024 --round all --force
 | `05_race_gap_to_leader.sql` | How a chosen race unfolded: gap to the leader every 10 laps |
 | `06_season_winning_margins.sql` | Winners, margin over P2, laps led |
 | `07_track_temperature_vs_degradation.sql` | Does track temperature explain degradation? Correlation between races and within a race |
+| `08_teammate_battles.sql` | Teammate battles: races finished ahead and average race-pace gap |
+
+Every analysis returns a `season` column, so one query covers all loaded seasons.
 
 <details>
 <summary>How tyre degradation is computed</summary>
@@ -256,7 +275,7 @@ That is ~42 ms per lap in Monaco (78 laps) and ~75 ms in Spa (44 laps). Both the
 - **Clean pace flag** (`is_valid_pace_lap`) excludes lap 1, pit in and out laps, laps under SC, VSC or yellow flags, laps without a time and laps deleted for track limits.
 - **Outlier laps in degradation.** A single very slow lap could flip the slope of a whole stint (e.g. −3960 ms/lap). Laps more than 5% slower than the stint's best lap are dropped. This fix changed the team ranking (McLaren had been top with −27).
 - **Fuel-corrected degradation.** Without the correction 26 of 57 race/compound averages were negative ("tyres getting faster"). After it 9 are left: wet or drying races (Canada, São Paulo), Qatar, Monaco and a −2 in Baku. The team ranking does not change, because it compares stints within the same race.
-- **Wet races flagged from data, not by hand.** `v_race_conditions` marks a race as wet when it rained in at least 5% of weather samples or at least 5% of laps were driven on intermediates or wets. For 2024 that gives exactly Canada, Britain and São Paulo (Spain, with rain in 1% of samples, stays dry). The degradation chart and the team ranking skip these races. Without them the team ranking changes: RB moves to the top (−13.2) and Ferrari drops to third (−7.5).
+- **Wet races flagged from data, not by hand.** `v_race_conditions` marks a race as wet when at least 5% of laps were driven on intermediates or wets, or it rained in at least 10% of weather samples. That gives exactly the real wet races: Canada, Britain and São Paulo in 2024; Australia, Britain and Belgium in 2025. A first version used a 5% rain threshold and wrongly flagged Miami 2025 (rain in 5.6% of samples, nobody changed to wet tyres). The degradation chart and the team ranking skip these races. Without them the team ranking changes: RB moves to the top (−13.2) and Ferrari drops to third (−7.5).
 - **Undercut definition.** Only real duels count: the defender is at most 5 s ahead and pits 1–5 laps after the attacker. Gains above 30 s (a rival's slow stop or failure) are dropped as anomalies.
 - **`None` instead of `NaN`.** All missing values become `None` before being written to MySQL. The tests caught that, under pandas 3, the time conversion returned `float` and `NaN` instead of `int` and `None`.
 
@@ -295,7 +314,7 @@ pytest
 │   ├── views.sql                 # analytics views
 │   └── analysis/                 # queries 01–06
 ├── notebooks/
-│   ├── season_2024_analysis.ipynb
+│   ├── f1_strategy_analysis.ipynb  # 2024 in detail + 2025 comparison
 │   └── build_notebook.py         # generates the notebook
 ├── docs/images/                  # charts saved by the notebook
 ├── tests/                        # pytest: transform, load, CLI, SQL
@@ -321,10 +340,9 @@ Code comments and CLI messages are in Polish; the notebook and charts are in Eng
 
 What I would still do here, most valuable first:
 
-1. **The 2025 season and season-to-season comparison.** `--round all --year 2025` already works. Interesting questions: how Hamilton at Ferrari compares with Leclerc, and whether the tyre-management ranking is stable between seasons.
-2. **Official results.** Add `fact_results` from `session.results` (final position, status, points, penalties) so winner and points analyses match the official classification.
-3. **Orchestration and scheduling.** Run the pipeline automatically after every race, e.g. a scheduled GitHub Actions workflow, Airflow or Dagster. Replace `print` with `logging` and alert on FAILED runs in `etl_runs`.
-4. **SQL tests against a real database.** A MySQL service container in CI that loads the schema and a small dataset and checks the views, e.g. that `v_undercuts` finds a known undercut. Today the views are only checked by hand.
-5. **A data model built for scale.** Partition `fact_laps` by season, add an optional telemetry table (speed, throttle, brake every few dozen ms), and consider DuckDB / Parquet for analysis with MySQL only for writes.
-6. **An interactive dashboard.** Streamlit or Evidence on top of the SQL views: pick a race and driver, gap to the leader with hover tooltips, strategy comparison.
-7. **Housekeeping.** Replace the deprecated `fastf1.Cache.enable_cache` with the new API, split direct dependencies out of the full `pip freeze`, and pin versions in `pyproject.toml`.
+1. **Official results.** Add `fact_results` from `session.results` (final position, status, points, penalties) so winner and points analyses match the official classification.
+2. **Orchestration and scheduling.** Run the pipeline automatically after every race, e.g. a scheduled GitHub Actions workflow, Airflow or Dagster. Replace `print` with `logging` and alert on FAILED runs in `etl_runs`.
+3. **SQL tests against a real database.** A MySQL service container in CI that loads the schema and a small dataset and checks the views, e.g. that `v_undercuts` finds a known undercut. Today the views are only checked by hand.
+4. **A data model built for scale.** Partition `fact_laps` by season, add an optional telemetry table (speed, throttle, brake every few dozen ms), and consider DuckDB / Parquet for analysis with MySQL only for writes.
+5. **An interactive dashboard.** Streamlit or Evidence on top of the SQL views: pick a race and driver, gap to the leader with hover tooltips, strategy comparison.
+6. **Housekeeping.** Replace the deprecated `fastf1.Cache.enable_cache` with the new API, split direct dependencies out of the full `pip freeze`, and pin versions in `pyproject.toml`.
