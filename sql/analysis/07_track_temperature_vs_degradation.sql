@@ -7,6 +7,7 @@
 WITH stint_temp AS (
     SELECT
         s.race_id,
+        s.season,
         s.compound_name,
         s.deg_ms_per_lap AS deg,
         AVG(w.track_temp_c) AS temp
@@ -18,10 +19,11 @@ WITH stint_temp AS (
       ON w.race_id = s.race_id
      AND w.session_time_ms BETWEEN s.stint_start_ms AND s.stint_end_ms
     WHERE s.compound_name IN ('SOFT', 'MEDIUM', 'HARD')
-    GROUP BY s.race_id, s.driver_code, s.stint_number, s.compound_name, s.deg_ms_per_lap
+    GROUP BY s.race_id, s.season, s.driver_code, s.stint_number, s.compound_name, s.deg_ms_per_lap
 ),
 centered AS (
     SELECT
+        season,
         compound_name,
         temp,
         deg,
@@ -30,6 +32,7 @@ centered AS (
     FROM stint_temp
 )
 SELECT
+    season,
     compound_name,
     COUNT(*) AS stints,
     ROUND(AVG(temp), 1) AS avg_track_temp_c,
@@ -48,5 +51,5 @@ SELECT
     ROUND(SUM(temp_dev * deg_dev) / NULLIF(SUM(temp_dev * temp_dev), 0), 1)
         AS within_race_ms_per_lap_per_deg_c
 FROM centered
-GROUP BY compound_name
-ORDER BY FIELD(compound_name, 'SOFT', 'MEDIUM', 'HARD');
+GROUP BY season, compound_name
+ORDER BY season, FIELD(compound_name, 'SOFT', 'MEDIUM', 'HARD');

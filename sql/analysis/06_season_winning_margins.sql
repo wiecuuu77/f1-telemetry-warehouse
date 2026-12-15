@@ -13,6 +13,7 @@ winner AS (
     WHERE g.position = 1
 )
 SELECT
+    r.season,
     r.round_number,
     r.grand_prix_name,
     w.winner,
@@ -25,4 +26,4 @@ JOIN final_lap fl ON fl.race_id = w.race_id
 JOIN dim_races r ON r.race_id = w.race_id
 LEFT JOIN v_gap_to_leader p2
   ON p2.race_id = w.race_id AND p2.lap_number = fl.lap AND p2.position = 2
-ORDER BY r.round_number;
+ORDER BY r.season, r.round_number;

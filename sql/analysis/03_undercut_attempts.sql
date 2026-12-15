@@ -2,6 +2,7 @@
 -- time_gained_s: o ile atakujący odrobił stratę dzięki wcześniejszemu zjazdowi.
 -- Zysk ponad 30 s to zwykle problem obrońcy (wolny pit stop, awaria), nie undercut - pomijamy.
 SELECT
+    r.season,
     r.round_number,
     r.grand_prix_name,
     u.attacker,
