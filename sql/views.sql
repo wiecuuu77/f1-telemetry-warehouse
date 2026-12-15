@@ -26,11 +26,23 @@ GROUP BY r.season, r.grand_prix_name, d.driver_code, t.team_name, c.compound_nam
 -- względem wieku opony (ms na każde kolejne okrążenie opony).
 -- Pomija okrążenia wolniejsze o ponad 5% od najszybszego w stincie (ruch, błędy,
 -- pojedyncze wolne okrążenia), bo jedno takie okrążenie potrafi odwrócić nachylenie.
--- Uwaga: w tym czasie bolid spala paliwo i robi się szybszy, więc rzeczywiste
--- zużycie opony jest większe niż wynik (wartość ujemna = paliwo lub
--- przesychający tor „wygrały”).
+--
+-- Korekta paliwowa: w trakcie stintu bolid spala paliwo i robi się szybszy, co
+-- maskuje zużycie opony. Przyjmujemy ok. 110 kg paliwa na start i 30 ms straty
+-- na każdy kg, więc efekt paliwa na okrążenie = 110 / liczba okrążeń wyścigu * 30 ms
+-- (Monako ~42 ms, Spa ~75 ms). W stincie numer okrążenia i wiek opony rosną razem
+-- o 1, więc nie da się ich rozdzielić regresją; poprawka to przesunięcie nachylenia:
+--   deg_ms_per_lap = deg_raw_ms_per_lap + fuel_effect_ms_per_lap
+-- Wartość ujemna po korekcie oznacza zwykle przesychający tor lub zmianę warunków.
 CREATE OR REPLACE VIEW v_stint_degradation AS
-WITH pace AS (
+WITH race_fuel AS (
+    SELECT
+        race_id,
+        110 / MAX(lap_number) * 30 AS fuel_effect_ms_per_lap
+    FROM fact_laps
+    GROUP BY race_id
+),
+pace AS (
     SELECT
         f.*,
         MIN(f.lap_time_ms) OVER (
@@ -40,33 +52,47 @@ WITH pace AS (
     WHERE f.is_valid_pace_lap = TRUE
       AND f.tyre_life IS NOT NULL
       AND f.stint_number IS NOT NULL
+),
+stints AS (
+    SELECT
+        f.race_id,
+        f.driver_code,
+        f.team_id,
+        f.compound_id,
+        f.stint_number,
+        COUNT(*) AS pace_laps,
+        MIN(f.tyre_life) AS tyre_life_start,
+        MAX(f.tyre_life) AS tyre_life_end,
+        AVG(f.lap_time_ms) AS avg_lap_time_ms,
+        (COUNT(*) * SUM(f.tyre_life * f.lap_time_ms) - SUM(f.tyre_life) * SUM(f.lap_time_ms))
+        / NULLIF(COUNT(*) * SUM(f.tyre_life * f.tyre_life) - SUM(f.tyre_life) * SUM(f.tyre_life), 0)
+          AS raw_slope_ms
+    FROM pace f
+    WHERE f.lap_time_ms <= f.stint_best_ms * 1.05
+    GROUP BY f.race_id, f.driver_code, f.team_id, f.compound_id, f.stint_number
+    HAVING COUNT(*) >= 8
 )
 SELECT
-    f.race_id,
+    s.race_id,
     r.season,
     r.round_number,
     r.grand_prix_name,
-    f.driver_code,
+    s.driver_code,
     t.team_name,
     c.compound_name,
-    f.stint_number,
-    COUNT(*) AS pace_laps,
-    MIN(f.tyre_life) AS tyre_life_start,
-    MAX(f.tyre_life) AS tyre_life_end,
-    ROUND(AVG(f.lap_time_ms) / 1000, 3) AS avg_lap_time_sec,
-    ROUND(
-        (COUNT(*) * SUM(f.tyre_life * f.lap_time_ms) - SUM(f.tyre_life) * SUM(f.lap_time_ms))
-        / NULLIF(COUNT(*) * SUM(f.tyre_life * f.tyre_life) - SUM(f.tyre_life) * SUM(f.tyre_life), 0),
-        1
-    ) AS deg_ms_per_lap
-FROM pace f
-JOIN dim_races r ON f.race_id = r.race_id
-LEFT JOIN dim_teams t ON f.team_id = t.team_id
-LEFT JOIN dim_compounds c ON f.compound_id = c.compound_id
-WHERE f.lap_time_ms <= f.stint_best_ms * 1.05
-GROUP BY f.race_id, r.season, r.round_number, r.grand_prix_name,
-         f.driver_code, t.team_name, c.compound_name, f.stint_number
-HAVING COUNT(*) >= 8;
+    s.stint_number,
+    s.pace_laps,
+    s.tyre_life_start,
+    s.tyre_life_end,
+    ROUND(s.avg_lap_time_ms / 1000, 3) AS avg_lap_time_sec,
+    ROUND(s.raw_slope_ms, 1) AS deg_raw_ms_per_lap,
+    ROUND(rf.fuel_effect_ms_per_lap, 1) AS fuel_effect_ms_per_lap,
+    ROUND(s.raw_slope_ms + rf.fuel_effect_ms_per_lap, 1) AS deg_ms_per_lap
+FROM stints s
+JOIN race_fuel rf ON s.race_id = rf.race_id
+JOIN dim_races r ON s.race_id = r.race_id
+LEFT JOIN dim_teams t ON s.team_id = t.team_id
+LEFT JOIN dim_compounds c ON s.compound_id = c.compound_id;
 
 
 -- Strata do lidera na końcu każdego okrążenia (różnica czasu sesji).
