@@ -11,7 +11,7 @@ class FakeCursor:
 
     def __init__(self, fail_on=None):
         self.queries = []
-        self.lap_records = self.weather_records = None
+        self.lap_records = self.weather_records = self.result_records = None
         self.teams, self.compounds = {}, {}
         self.lastrowid = 7
         self.fail_on = fail_on
@@ -38,6 +38,8 @@ class FakeCursor:
             self.lap_sql, self.lap_records = sql, records
         if "INTO fact_weather" in sql:
             self.weather_sql, self.weather_records = sql, records
+        if "INTO fact_results" in sql:
+            self.result_sql, self.result_records = sql, records
 
     def close(self):
         pass
@@ -137,3 +139,18 @@ def test_session_without_weather_loads_laps_only(fake_session, fake_db):
     cursor = conn.cursor()
     assert cursor.weather_records is None
     assert len(cursor.lap_records) == 5
+
+
+def test_result_records_match_placeholders_and_map_teams(fake_session, fake_db):
+    conn = fake_db()
+    load.load_warehouse_data(transform_session_data(fake_session, race_id=202402))
+
+    cursor = conn.cursor()
+    assert len(cursor.result_records) == 3
+    assert all(len(r) == cursor.result_sql.count("%s") for r in cursor.result_records)
+    ver, bea, nor = cursor.result_records
+    assert ver[:3] == (202402, "VER", cursor.teams["Red Bull Racing"])
+    assert nor[2] == cursor.teams["McLaren"]  # zespół tylko z wyników też ma id
+    assert nor[5:8] == ("D", False, "Disqualified")
+    assert ver[9] is False  # punkty ze źródła, nie wyliczone
+    assert bea[-1] == 7500

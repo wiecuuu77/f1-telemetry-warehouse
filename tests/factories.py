@@ -9,6 +9,23 @@ def td(seconds):
     return pd.Timedelta(seconds=seconds) if seconds is not None else NaT
 
 
+def make_results(rows):
+    """Oficjalne wyniki w formacie FastF1 (session.results)."""
+    base = {
+        "Abbreviation": "VER",
+        "FullName": "Max Verstappen",
+        "TeamName": "Red Bull Racing",
+        "Position": 1.0,
+        "ClassifiedPosition": "1",
+        "GridPosition": 1.0,
+        "Status": "Finished",
+        "Points": 25.0,
+        "Laps": 50.0,
+        "Time": td(5000),
+    }
+    return pd.DataFrame([{**base, **row} for row in rows])
+
+
 def make_weather(rows):
     """Próbki pogody w formacie FastF1 (session.weather_data)."""
     base = {

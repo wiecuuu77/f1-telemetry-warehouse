@@ -61,6 +61,29 @@ def weather_rows(weather: pd.DataFrame | None) -> list[tuple]:
     ]
 
 
+def result_rows(results: pd.DataFrame | None, team_map: dict) -> list[tuple]:
+    """Krotki pod INSERT do fact_results, w kolejności kolumn zapytania."""
+    if results is None or results.empty:
+        return []
+    return [
+        (
+            int(row["race_id"]),
+            str(row["driver_code"]),
+            team_map.get(row["team_name"]) if row["team_name"] is not None else None,
+            _opt(row["grid_position"], int),
+            _opt(row["finish_position"], int),
+            row["classified_position"],
+            bool(row["is_classified"]),
+            row["status"],
+            float(row["points"]),
+            bool(row["points_estimated"]),
+            _opt(row["laps_completed"], int),
+            _opt(row["gap_to_winner_ms"], int),
+        )
+        for _, row in results.iterrows()
+    ]
+
+
 def load_warehouse_data(transformed_data: dict):
     """Ładuje wymiary oraz tabelę faktów do MySQL z użyciem idempotentnego UPSERT."""
     conn = get_db_connection()
@@ -216,7 +239,33 @@ def load_warehouse_data(transformed_data: dict):
                 weather_records,
             )
 
-        # 8. Aktualizacja logu na SUCCESS
+        # 8. Ładowanie fact_results (UPSERT po race_id + kierowcy)
+        result_records = result_rows(transformed_data.get("results"), team_map)
+        if result_records:
+            cursor.executemany(
+                """
+                INSERT INTO fact_results (
+                    race_id, driver_code, team_id, grid_position, finish_position,
+                    classified_position, is_classified, status, points, points_estimated,
+                    laps_completed, gap_to_winner_ms
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    team_id = VALUES(team_id),
+                    grid_position = VALUES(grid_position),
+                    finish_position = VALUES(finish_position),
+                    classified_position = VALUES(classified_position),
+                    is_classified = VALUES(is_classified),
+                    status = VALUES(status),
+                    points = VALUES(points),
+                    points_estimated = VALUES(points_estimated),
+                    laps_completed = VALUES(laps_completed),
+                    gap_to_winner_ms = VALUES(gap_to_winner_ms)
+                """,
+                result_records,
+            )
+
+        # 9. Aktualizacja logu na SUCCESS
         cursor.execute(
             """
             UPDATE etl_runs

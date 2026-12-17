@@ -4,10 +4,11 @@ import pytest
 from src.transform import (
     compute_valid_pace_flag,
     timedelta_to_ms,
+    transform_results,
     transform_session_data,
     transform_weather,
 )
-from tests.factories import make_laps, make_weather, td
+from tests.factories import make_laps, make_results, make_weather, td
 
 # --- timedelta_to_ms -------------------------------------------------------
 
@@ -76,15 +77,17 @@ def test_race_dimension(fake_session):
 
 def test_drivers_dimension_has_full_names_and_no_team(fake_session):
     drivers = transform_session_data(fake_session, race_id=202402)["drivers"]
+    # NOR jest tylko w wynikach (bez okrążeń), a i tak musi trafić do wymiaru
     assert drivers.to_dict("records") == [
         {"driver_code": "VER", "full_name": "Max Verstappen"},
         {"driver_code": "BEA", "full_name": "Oliver Bearman"},
+        {"driver_code": "NOR", "full_name": "Lando Norris"},
     ]
 
 
 def test_teams_and_compounds_are_unique_and_skip_missing(fake_session):
     result = transform_session_data(fake_session, race_id=202402)
-    assert result["teams"] == ["Red Bull Racing", "Ferrari"]
+    assert result["teams"] == ["Red Bull Racing", "Ferrari", "McLaren"]
     assert result["compounds"] == ["SOFT", "HARD"]
 
 
@@ -171,3 +174,79 @@ def test_no_weather_gives_empty_table(weather):
 def test_session_without_weather_attribute(fake_session):
     del fake_session.weather_data
     assert transform_session_data(fake_session, race_id=202402)["weather"].empty
+
+
+# --- oficjalne wyniki ------------------------------------------------------
+
+
+def test_results_columns_and_values(fake_session):
+    results = transform_session_data(fake_session, race_id=202402)["results"]
+
+    assert results["driver_code"].tolist() == ["VER", "BEA", "NOR"]
+    assert results["finish_position"].tolist() == [1, 2, 3]
+    assert results["points"].tolist() == [25.0, 18.0, 0.0]
+    assert results["grid_position"].tolist() == [1, 0, 3]  # 0 = start z alei serwisowej
+
+
+def test_results_gap_is_zero_for_winner_and_ms_for_others(fake_session):
+    results = transform_session_data(fake_session, race_id=202402)["results"]
+    # zwycięzca ma w FastF1 czas całego wyścigu, zapisujemy 0
+    assert results["gap_to_winner_ms"].tolist() == [0, 7500, None]
+
+
+def test_disqualified_driver_is_not_classified(fake_session):
+    results = transform_session_data(fake_session, race_id=202402)["results"]
+    nor = results.set_index("driver_code").loc["NOR"]
+    assert nor["classified_position"] == "D"
+    assert not nor["is_classified"]
+    assert nor["status"] == "Disqualified"
+
+
+@pytest.mark.parametrize("results", [None, pd.DataFrame()])
+def test_no_results_gives_empty_table(results):
+    assert transform_results(results, race_id=202401).empty
+
+
+def test_points_are_estimated_when_source_has_none():
+    results = transform_results(
+        make_results(
+            [
+                {"Points": 0.0},
+                {"Abbreviation": "NOR", "Position": 2.0, "ClassifiedPosition": "2", "Points": None},
+                {"Abbreviation": "PIA", "Position": 3.0, "ClassifiedPosition": "D", "Points": 0.0},
+            ]
+        ),
+        race_id=202511,
+    )
+    assert results["points"].tolist() == [25.0, 18.0, 0.0]  # dyskwalifikacja = 0
+    assert results["points_estimated"].all()
+
+
+def test_points_from_source_are_kept(fake_session):
+    results = transform_session_data(fake_session, race_id=202402)["results"]
+    assert results["points"].tolist() == [25.0, 18.0, 0.0]
+    assert not results["points_estimated"].any()
+
+
+def test_results_without_official_classification_use_lap_data():
+    """Jak Austria 2025: źródło ma tylko kolejność, bez statusu, punktów i okrążeń."""
+    empty = {"ClassifiedPosition": "", "GridPosition": None, "Status": None,
+             "Points": None, "Laps": None, "Time": td(None)}
+    results = make_results(
+        [
+            {**empty, "Abbreviation": "NOR", "Position": 1.0},
+            {**empty, "Abbreviation": "PIA", "Position": 2.0},
+            {**empty, "Abbreviation": "VER", "Position": 3.0},
+        ]
+    )
+    laps = make_laps(
+        [{"Driver": "NOR", "LapNumber": 70}, {"Driver": "PIA", "LapNumber": 70},
+         {"Driver": "VER", "LapNumber": 1}]
+    )
+    df = transform_results(results, race_id=202511, laps=laps).set_index("driver_code")
+
+    assert df["laps_completed"].tolist() == [70, 70, 1]
+    assert df["is_classified"].tolist() == [True, True, False]  # VER odpadł na 1. okrążeniu
+    assert df["points"].tolist() == [25.0, 18.0, 0.0]
+    assert df["points_estimated"].all()
+    assert df["classified_position"].isna().all()
