@@ -371,8 +371,46 @@ save(fig, "teammate_battles_2025")
 plt.show()
 '''))
 
-# 10. Season overview
-cells.append(md("""## 10. 2024 vs 2025 at a glance"""))
+# 10. Title fight 2025
+cells.append(md("""## 10. The 2025 title fight
+
+Cumulative points from the official race results (`fact_results`, after penalties and disqualifications) for the top three drivers. Sprint points are not in the warehouse, so the totals are about 30 points lower than the official standings (Norris 423, Verstappen 421, Piastri 410), but the order is the same. For four races (Austria, Britain, Belgium, Singapore) the source has no official classification; their points are computed from the finishing order (`points_estimated`). Las Vegas shows both McLarens disqualified."""))
+cells.append(code('''standings = sql("""
+    SELECT r.round_number, f.driver_code, f.points
+    FROM fact_results f JOIN dim_races r ON r.race_id = f.race_id
+    WHERE r.season = 2025 AND f.driver_code IN ('NOR', 'VER', 'PIA')
+    ORDER BY r.round_number
+""")
+cumulative = (
+    standings.assign(points=lambda d: d["points"].astype(float))
+    .pivot(index="round_number", columns="driver_code", values="points")
+    .cumsum()
+)
+
+fig, ax = plt.subplots(figsize=(10, 5.5))
+finals = cumulative.iloc[-1].sort_values(ascending=False)
+last = cumulative.index[-1]
+for i, (driver, total) in enumerate(finals.items()):
+    color = SERIES[["NOR", "VER", "PIA"].index(driver)]
+    ax.plot(cumulative.index, cumulative[driver], color=color)
+    label_y = finals.iloc[0] - i * 16  # final totals are a few points apart: spread the labels
+    ax.annotate(f"{driver}  {total:.0f}", xy=(last, total), xytext=(last + 1.2, label_y),
+                va="center", color=INK, fontsize=9,
+                arrowprops={"arrowstyle": "-", "color": color, "linewidth": 1})
+ax.set_xlim(1, cumulative.index.max() + 3.5)
+ax.set_xticks(cumulative.index)
+ax.set_xlabel("Round")
+ax.set_ylabel("Race points (cumulative)")
+ax.set_title("2025: Piastri led from round 9 to 19, then Norris and Verstappen passed him")
+subtitle(ax, "Official race results after penalties; sprint points not included")
+save(fig, "title_fight_2025")
+plt.show()
+
+analysis("09_driver_standings.sql").query("season == 2025").head(5)
+'''))
+
+# 11. Season overview
+cells.append(md("""## 11. 2024 vs 2025 at a glance"""))
 cells.append(code('''sql("""
     SELECT r.season,
            COUNT(DISTINCT r.race_id) AS races,

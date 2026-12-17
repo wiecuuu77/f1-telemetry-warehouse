@@ -1,8 +1,7 @@
 -- Pojedynki z partnerem z zespołu: kto kończył wyżej i kto miał lepsze tempo wyścigowe.
 -- Para to dwóch kierowców tego samego zespołu w tym samym wyścigu (zmiany składu
 -- w trakcie sezonu, np. Lawson / Tsunoda w 2025, liczą się osobno).
---   finished_ahead: więcej przejechanych okrążeń albo lepsza pozycja na ostatnim okrążeniu
---                   (kolejność na torze, bez kar po wyścigu);
+--   finished_ahead: wyższe oficjalne miejsce w fact_results (po karach i dyskwalifikacjach);
 --   avg_pace_gap_s: średnia różnica średniego czasu czystego okrążenia w wyścigu,
 --                   tylko gdy obaj mieli co najmniej 10 czystych okrążeń; ujemna = szybszy.
 -- Tempo zależy też od strategii (mieszanki, długość stintów), więc to przybliżenie.
@@ -20,12 +19,11 @@ WITH driver_race AS (
 with_position AS (
     SELECT
         dr.*,
-        last_lap.position AS final_position
+        res.finish_position AS final_position
     FROM driver_race dr
-    LEFT JOIN fact_laps last_lap
-      ON last_lap.race_id = dr.race_id
-     AND last_lap.driver_code = dr.driver_code
-     AND last_lap.lap_number = dr.laps_completed
+    LEFT JOIN fact_results res
+      ON res.race_id = dr.race_id
+     AND res.driver_code = dr.driver_code
 ),
 pairs AS (
     SELECT
@@ -33,9 +31,7 @@ pairs AS (
         a.team_id,
         a.driver_code,
         b.driver_code AS teammate,
-        (a.laps_completed > b.laps_completed
-          OR (a.laps_completed = b.laps_completed AND a.final_position < b.final_position)
-        ) AS finished_ahead,
+        (a.final_position < b.final_position) AS finished_ahead,
         CASE WHEN a.pace_laps >= 10 AND b.pace_laps >= 10
              THEN a.avg_pace_ms - b.avg_pace_ms END AS pace_gap_ms
     FROM with_position a
